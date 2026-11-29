@@ -37,6 +37,19 @@ enum Inline {
     Rename(PathBuf, String),
     AudioCleanup(PathBuf, crate::audio_cleanup::Params),
     Letterbox(PathBuf),
+    /// Earlier work for this file was made with other settings: discard it, or keep the settings.
+    Discard(Box<DiscardAsk>),
+}
+
+/// The upscale that waits on the answer to "discard the earlier work?".
+struct DiscardAsk {
+    label: String,
+    variant: Variant,
+    input: PathBuf,
+    output: PathBuf,
+    /// The `run_config.txt` keys whose values differ, as the user would name them.
+    changed: Vec<String>,
+    segments: usize,
 }
 
 impl Inline {
@@ -47,6 +60,7 @@ impl Inline {
             | Inline::Rename(p, _)
             | Inline::AudioCleanup(p, _)
             | Inline::Letterbox(p) => Some(p),
+            Inline::Discard(ask) => Some(&ask.input),
         }
     }
 }
@@ -1009,18 +1023,41 @@ impl UpscalePanel {
         cfg.upscale_work_root().join(stem).join("segments")
     }
 
-    /// Delete the work dir for `input` if its saved MODEL differs from `current_model`.
-    fn clear_stale_work_dir(input: &std::path::Path, cfg: &Config, current_model: Option<&str>) {
+    fn work_dir_for(input: &std::path::Path, cfg: &Config) -> PathBuf {
         let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
-        let work_dir = cfg.upscale_work_root().join(stem);
-        let config_file = work_dir.join("run_config.txt");
-        let Ok(contents) = std::fs::read_to_string(&config_file) else {
-            return;
-        };
-        let saved_model = contents.lines().find_map(|l| l.strip_prefix("MODEL="));
-        if saved_model != current_model {
-            let _ = std::fs::remove_dir_all(&work_dir);
+        cfg.upscale_work_root().join(stem)
+    }
+
+    /// Finished segments for `input` that were made with settings other than the ones in
+    /// `spec`. Mixing them would give a video of two looks, so the engine refuses; this finds the
+    /// case first so the user can be asked. `None` when there is nothing to lose or nothing differs.
+    fn conflicting_work(
+        input: &std::path::Path,
+        cfg: &Config,
+        spec: &crate::upscale::plan::JobSpec,
+    ) -> Option<(Vec<String>, usize)> {
+        use crate::upscale::plan;
+        let work_dir = Self::work_dir_for(input, cfg);
+        let saved = std::fs::read_to_string(work_dir.join("run_config.txt")).ok()?;
+        let segments = std::fs::read_dir(work_dir.join("segments"))
+            .ok()?
+            .filter_map(Result::ok)
+            .filter(|e| {
+                let n = e.file_name();
+                let n = n.to_string_lossy();
+                n.starts_with("seg_") && n.ends_with(".mp4")
+            })
+            .count();
+        if segments == 0 {
+            return None;
         }
+        let filter = plan::pre_filter(spec.variant, &spec.crush, &spec.brightness)
+            .map(|f| plan::with_crop(&f, spec.crop.as_ref()))
+            .ok()?;
+        // The frame rate belongs to the file, not the settings: take the saved one.
+        let fps = saved.lines().find_map(|l| l.strip_prefix("FPS="))?;
+        let changed = changed_settings(&saved, &plan::fingerprint(spec, fps, &filter));
+        (!changed.is_empty()).then_some((changed, segments))
     }
 
     fn launch_upscale(
@@ -1062,13 +1099,23 @@ impl UpscalePanel {
         // fingerprint match against any existing checkpoint for this file.
         self.settings.sync_scale_to_model();
 
-        Self::clear_stale_work_dir(&input, cfg, self.settings.selected_model());
-
         // The native engine, run as a detached worker, for every variant.
         let mut spec =
             self.settings
                 .to_job_spec(variant, &input, &output, &cfg.upscale_work_root());
         spec.crop = crop;
+        if let Some((changed, segments)) = Self::conflicting_work(&input, cfg, &spec) {
+            *status = "Settings changed since this file was last upscaled".into();
+            self.inline = Inline::Discard(Box::new(DiscardAsk {
+                label,
+                variant,
+                input,
+                output,
+                changed,
+                segments,
+            }));
+            return;
+        }
         if has_square_pixels(&input, cfg) {
             spec.target_dar.clear();
         }
@@ -1252,6 +1299,7 @@ impl UpscalePanel {
             Inline::AudioCleanup(_, params) => {
                 self.audio_cleanup_panel(ui, ctx, params, entry, cfg, status)
             }
+            Inline::Discard(ask) => self.discard_panel(ui, ask, cfg, status),
             Inline::Letterbox(path) => {
                 let done = self.letterbox.show_panel(ui, ctx, path, status);
                 !done
@@ -1260,6 +1308,71 @@ impl UpscalePanel {
         if keep {
             self.inline = inline;
         }
+    }
+
+    /// Discard the earlier work?: Cancel (first, takes focus) keeps it so the settings can be put
+    /// back; the other button deletes it and starts over. Returns true to stay open.
+    fn discard_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        ask: &DiscardAsk,
+        cfg: &Config,
+        status: &mut String,
+    ) -> bool {
+        if super::actions::inline_header(ui, "Discard earlier work?", theme::color::DANGER) {
+            return false;
+        }
+        Self::file_name_line(
+            ui,
+            &ask.input.file_name().unwrap_or_default().to_string_lossy(),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} finished segment{} used other settings ({}). They cannot be mixed with the new ones.",
+                ask.segments,
+                if ask.segments == 1 { "" } else { "s" },
+                ask.changed.join(", "),
+            ))
+            .size(11.5)
+            .color(theme::color::TEXT_WEAK),
+        );
+        let (mut no, mut yes) = (false, false);
+        ui.columns(2, |cols| {
+            let keep = cols[0].add_sized(
+                [cols[0].available_width(), theme::size::CONTROL_HEIGHT + 2.0],
+                egui::Button::new("Cancel"),
+            );
+            if !keep.has_focus() {
+                keep.request_focus();
+            }
+            no = keep.clicked() || cols[0].input(|i| i.key_pressed(egui::Key::Escape));
+            cols[1].spacing_mut().button_padding.x = 4.0;
+            let discard =
+                theme::danger_solid_button(format!("{} Discard, start over", icons::TRASH))
+                    .wrap_mode(egui::TextWrapMode::Truncate);
+            yes = cols[1]
+                .add_sized(
+                    [cols[1].available_width(), theme::size::CONTROL_HEIGHT + 2.0],
+                    discard,
+                )
+                .clicked();
+        });
+        if yes {
+            let _ = std::fs::remove_dir_all(Self::work_dir_for(&ask.input, cfg));
+            self.launch_upscale(
+                ask.label.clone(),
+                ask.variant,
+                ask.input.clone(),
+                ask.output.clone(),
+                cfg,
+                status,
+            );
+            return false;
+        }
+        if no {
+            *status = "Upscale not started; the earlier work is kept".into();
+        }
+        !no
     }
 
     /// Move to Trash?: No (first, takes focus) and Yes, move it. Returns true to stay open.
@@ -1569,6 +1682,44 @@ fn chained_next(
     }
 }
 
+/// The settings that differ between a saved `run_config.txt` and the one a new job would write,
+/// named for the user. Only what the user can change is listed: the input name, the models folder
+/// and the frame rate follow from the file itself.
+fn changed_settings(saved: &str, current: &str) -> Vec<String> {
+    let pairs = |text: &str| -> Vec<(String, String)> {
+        text.lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
+    };
+    let (saved, current) = (pairs(saved), pairs(current));
+    let mut changed: Vec<String> = Vec::new();
+    for (key, value) in &current {
+        if saved.iter().find(|(k, _)| k == key).map(|(_, v)| v) == Some(value) {
+            continue;
+        }
+        let name = match key.as_str() {
+            "SEG_SECONDS" => "segment length",
+            "CRF" => "CRF",
+            "MODEL" => "model",
+            "INTERNAL_SCALE" | "FINAL_SCALE" => "scale",
+            "JPEG_QUALITY" => "JPEG quality",
+            "TILE_SIZE" => "tile size",
+            "THREADS" => "threads",
+            "VK_DEVICE_INDEX" => "GPU",
+            "UPSCALE_BACKEND" => "backend",
+            "PRESET" => "x264 preset",
+            "SCRIPT" => "film, B&W or anime",
+            "MODELS_DIR" | "INPUT_BASENAME" | "FPS" => continue,
+            _ => "pre-filter, crop or brightness",
+        };
+        if !changed.iter().any(|c| c == name) {
+            changed.push(name.to_owned());
+        }
+    }
+    changed
+}
+
 /// True if a finished job should be reported as failed: a non-zero exit
 /// (native jobs only — bash jobs don't check exit codes today), or a
 /// tracked output_path that never actually appeared. Untracked (None)
@@ -1763,59 +1914,38 @@ mod suggest_viewer_name_tests {
 }
 
 #[cfg(test)]
-mod stale_work_dir_tests {
-    use super::UpscalePanel;
-    use crate::config::Config;
-    use std::fs;
-    use std::path::{Path, PathBuf};
+mod changed_settings_tests {
+    use super::changed_settings;
 
-    fn setup(name: &str, saved: Option<&str>) -> (Config, PathBuf, PathBuf) {
-        let root =
-            std::env::temp_dir().join(format!("vhs-gui-stale-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let work = root.join("clip");
-        fs::create_dir_all(work.join("segments")).unwrap();
-        fs::write(work.join("segments/seg_000.mp4"), b"data").unwrap();
-        if let Some(model) = saved {
-            fs::write(
-                work.join("run_config.txt"),
-                format!("MODEL={model}\nCRF=21"),
-            )
-            .unwrap();
-        }
-        let cfg = Config {
-            work_root: root.clone(),
-            ..Config::default()
-        };
-        (cfg, root, work)
-    }
+    const SAVED: &str = "SCRIPT=vhs_upscale.sh\nINPUT_BASENAME=a.mkv\nSEG_SECONDS=60\nCRF=21\nFPS=30000/1001\nMODEL=realesrgan-x4plus\nFINAL_SCALE=2\nPRESET=slow\nPRE_FILTER=hqdn3d";
 
-    fn run(cfg: &Config, model: Option<&str>) {
-        UpscalePanel::clear_stale_work_dir(Path::new("/in/clip.mkv"), cfg, model);
+    #[test]
+    fn identical_settings_change_nothing() {
+        assert!(changed_settings(SAVED, SAVED).is_empty());
     }
 
     #[test]
-    fn a_different_model_discards_the_old_checkpoints() {
-        let (cfg, root, work) = setup("differs", Some("realesrgan-x4plus"));
-        run(&cfg, Some("realesrgan-x4plus-anime"));
-        assert!(!work.exists());
-        let _ = fs::remove_dir_all(root);
+    fn each_changed_setting_is_named_once() {
+        let now = SAVED
+            .replace("CRF=21", "CRF=18")
+            .replace("MODEL=realesrgan-x4plus", "MODEL=2x_VHS-Film")
+            .replace("FINAL_SCALE=2", "FINAL_SCALE=1");
+        assert_eq!(changed_settings(SAVED, &now), ["CRF", "model", "scale"]);
     }
 
     #[test]
-    fn the_same_model_keeps_them_for_resuming() {
-        let (cfg, root, work) = setup("same", Some("realesrgan-x4plus"));
-        run(&cfg, Some("realesrgan-x4plus"));
-        assert!(work.join("segments/seg_000.mp4").exists());
-        let _ = fs::remove_dir_all(root);
+    fn a_changed_filter_is_reported_whatever_its_key() {
+        let now = SAVED.replace("PRE_FILTER=hqdn3d", "PRE_FILTER=hqdn3d,eq=brightness=0.05");
+        assert_eq!(
+            changed_settings(SAVED, &now),
+            ["pre-filter, crop or brightness"]
+        );
     }
 
     #[test]
-    fn a_work_dir_without_a_saved_config_is_left_alone() {
-        let (cfg, root, work) = setup("noconfig", None);
-        run(&cfg, Some("realesrgan-x4plus"));
-        assert!(work.join("segments/seg_000.mp4").exists());
-        let _ = fs::remove_dir_all(root);
+    fn what_follows_from_the_file_alone_is_not_a_change() {
+        let now = SAVED.replace("a.mkv", "b.mkv").replace("30000/1001", "25");
+        assert!(changed_settings(SAVED, &now).is_empty());
     }
 }
 
@@ -1836,5 +1966,68 @@ mod square_pixel_tests {
             &cfg.archival_dir().join("VHS_ARCHIVAL_x.mkv"),
             &cfg
         ));
+    }
+}
+
+#[cfg(test)]
+mod conflicting_work_tests {
+    use super::UpscalePanel;
+    use crate::config::Config;
+    use crate::settings::UpscaleSettings;
+    use crate::upscale::plan::{self, Variant};
+    use std::{fs, path::Path};
+
+    /// A work dir holding one finished segment and the fingerprint of `settings` with `edit`
+    /// applied, then the conflict a job with `settings` finds there.
+    fn conflict(
+        name: &str,
+        segment: bool,
+        edit: impl Fn(&str) -> String,
+    ) -> Option<(Vec<String>, usize)> {
+        let root =
+            std::env::temp_dir().join(format!("vhs-gui-conflict-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg = Config {
+            work_root: root.clone(),
+            ..Config::default()
+        };
+        let input = Path::new("/in/clip.mkv");
+        let settings = UpscaleSettings::default();
+        let spec = settings.to_job_spec(
+            Variant::Standard,
+            input,
+            Path::new("/out/clip.mkv"),
+            &cfg.upscale_work_root(),
+        );
+        let filter = plan::pre_filter(spec.variant, &spec.crush, &spec.brightness).unwrap();
+        let saved = edit(&plan::fingerprint(&spec, "30000/1001", &filter));
+        let work = root.join("clip");
+        fs::create_dir_all(work.join("segments")).unwrap();
+        if segment {
+            fs::write(work.join("segments/seg_000.mp4"), b"data").unwrap();
+        }
+        fs::write(work.join("run_config.txt"), saved).unwrap();
+        let found = UpscalePanel::conflicting_work(input, &cfg, &spec);
+        let _ = fs::remove_dir_all(&root);
+        found
+    }
+
+    #[test]
+    fn same_settings_resume_without_asking() {
+        assert_eq!(conflict("same", true, str::to_owned), None);
+    }
+
+    #[test]
+    fn other_settings_with_finished_segments_ask() {
+        let found = conflict("crf", true, |t| t.replace("CRF=", "CRF=9"));
+        assert_eq!(found, Some((vec!["CRF".to_owned()], 1)));
+    }
+
+    #[test]
+    fn nothing_finished_means_nothing_to_discard() {
+        assert_eq!(
+            conflict("empty", false, |t| t.replace("CRF=", "CRF=9")),
+            None
+        );
     }
 }
