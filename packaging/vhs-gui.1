@@ -1,0 +1,136 @@
+.TH VHS\-GUI 1 "November 2026" "vhs-gui 0.5.0" "User Commands"
+.SH NAME
+vhs\-gui \- capture, clean up, upscale and encode VHS tapes
+.SH SYNOPSIS
+.B vhs\-gui
+.br
+.B vhs\-gui upscale\-worker
+.I JOB.toml
+.SH DESCRIPTION
+.B vhs\-gui
+is a desktop application for digitizing VHS tapes.
+It monitors and records from a capture device, keeps a library of the files a tape goes through,
+runs each processing step, and upscales with Real\-ESRGAN in resumable segments.
+It starts the underlying programs (ffmpeg, sox, vspipe, Real\-ESRGAN) itself;
+it does not call any shell script.
+.PP
+Run with no arguments it opens the window.
+It takes no options: any argument other than
+.B upscale\-worker
+is ignored and the window opens.
+.SS Views
+.TP
+.B Capture
+Live monitor and recording from the capture device, with the V4L2 input controls.
+A running capture shows in the status bar in every view and survives the window closing.
+.TP
+.B Library
+The files of a tape in five groups: Archival, Stabilized, Edit Master, Edit Master (VD) and Viewer.
+Each file offers the steps that fit it: Denoise, QTGMC, IVTC, VDecimate, Viewer Encode, Audio Cleanup,
+Detect Letterbox, Upscale (film, black and white, anime), Rename and Move to Trash.
+.TP
+.B Upscale
+Progress of the running upscale with before and after frames, and the upscale settings.
+Pause, Stop after Segment and Cancel are in the status bar and in this view.
+.SS Upscale jobs
+An upscale is cut into segments, and each finished segment is kept in a work directory.
+Stopping a job, by Cancel or Stop after Segment, leaves those segments so the job can resume.
+The work directory is deleted only after the output file exists.
+If the settings have changed since the segments were made, vhs\-gui asks whether to discard them,
+because segments made with different settings cannot be mixed.
+An upscale keeps running if the window is closed, and the next window reattaches to it.
+.SH SUBCOMMAND
+.TP
+.BI "upscale\-worker " JOB.toml
+Run one upscale job described by
+.I JOB.toml
+with no window.
+The window starts this itself, detached, so a job does not depend on it.
+It writes its process group id to
+.I upscale.pgid
+in the work directory and refuses to start a second worker on the same directory.
+SIGINT and SIGTERM cancel the job; SIGSTOP and SIGCONT pause and resume it.
+The job file is an internal format and may change between versions.
+.SH EXIT STATUS
+For
+.BR upscale\-worker :
+.TP
+.B 0
+The output file was written.
+.TP
+.B 1
+The job failed.
+.TP
+.B 2
+Usage error or an unreadable job file.
+.TP
+.B 130
+The job was cancelled.
+.PP
+The window itself exits 0 when closed normally.
+.SH ENVIRONMENT
+.TP
+.B DISPLAY
+The X server, or the Wayland session, the window opens on.
+.TP
+.B VHS_GUI_FFMPEG, VHS_GUI_FFPROBE, VHS_GUI_SOX, VHS_GUI_VSPIPE, VHS_GUI_REALESRGAN_ROCM, VHS_GUI_REALESRGAN_NCNN
+The full path of the program to use instead of searching for it.
+The search order is the override, the private VapourSynth environment (vspipe only),
+.IR /usr/lib/vhs\-gui/bin ,
+.IR /usr/bin ,
+then
+.I ~/bin
+and
+.BR PATH .
+.TP
+.B VS_PLUGIN_DIRS
+Colon\-separated folders searched for the VapourSynth plugins (ffms2, fmtconv, miscfilters and the others the
+QTGMC and IVTC scripts load) before the defaults.
+.TP
+.B WORK_ROOT
+Where upscale work directories go, unless the Working Directories window has set one.
+.TP
+.B XDG_CACHE_HOME, XDG_DATA_HOME
+Where the cache and the private VapourSynth environment live; they default to
+.I ~/.cache
+and
+.IR ~/.local/share .
+.SH FILES
+.TP
+.I ~/.config/vhs\-gui/config.toml
+Settings, window layout and the folders set in Working Directories.
+.TP
+.I ~/Videos/captures/archival, stabilized, viewer
+The default library folders. The raw archival captures are never modified.
+.TP
+.I ~/Videos/logs
+One log per job and per capture, named with the time it started.
+.TP
+.I ~/Videos/vhs_upscale_work
+The default upscale work root, one directory per file.
+.TP
+.I ~/.cache/vhs\-gui
+Copies of the embedded VapourSynth scripts, one folder per build, and detection previews.
+.TP
+.I ~/.local/share/vhs\-gui/vapoursynth
+The private VapourSynth environment made by the Tools window button "Set up VapourSynth".
+.TP
+.I /usr/lib/vhs\-gui/vs\-plugins
+The VapourSynth plugins shipped with the package.
+.TP
+.I /usr/share/doc/vhs\-gui/external\-tools.md
+How to install what the package does not ship: VapourSynth, Real\-ESRGAN and the models.
+.SH NOTES
+The Tools window lists every external program and plugin and whether it was found.
+The pipeline keeps to one codec policy: archival files and intermediates are FFV1 video with PCM audio in Matroska;
+viewer files are H.264 video with AAC audio.
+.SH BUGS
+Report problems at
+.IR https://github.com/RyanEiri/vhs\-gui/issues .
+.SH AUTHOR
+RyanEiri.
+.SH SEE ALSO
+.BR ffmpeg (1),
+.BR sox (1),
+.BR vspipe (1),
+.BR mpv (1)
