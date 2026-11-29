@@ -2,7 +2,7 @@
 
 Goal: one executable that needs no vhs-cli checkout and no bash scripts, shipped as a portable
 package. Work is done in phases, one branch and PR per phase. Tick a box in the same PR that
-finishes it. Last updated 2026-11-16.
+finishes it. Last updated 2026-11-29.
 
 ## What "self-contained" means here
 
@@ -91,6 +91,17 @@ finishes it. Last updated 2026-11-16.
       on a letterboxed and a full-frame file: native upscale 1280x552, Viewer Encode 640x276. Later:
       pillarbox, a crop that changes inside one file, entering a crop by hand, remembering a detection
       across restarts.
+- [x] **UI redesign, 0.5.0** (2026-11-29, PRs #29-#35, from the Claude Design handoff). A theme with
+      bundled fonts and Phosphor icons; a labelled rail, a status bar that shows the running capture or
+      job in every view (two-click Cancel, Stop Capture and Stop it), per-view toolbars; the Capture
+      Session block; the Library's folding list with grouped actions and inline panels; a compact Tools
+      window; the Upscale view's large progress block with before/after frames; a failure banner and a
+      success toast (`panels/notice.rs`). Two behaviours from real use of the debug build: a job the user
+      stops (Cancel, Stop after segment) is reported as stopped, not failed, and its finished segments
+      stay so it can resume; starting an upscale whose finished segments were made with other settings
+      asks before discarding them. Known differences from the design: the disabled-step dashed outline is
+      only on next-step buttons, Stop it has no tooltip, a job that fails to start shows only in the status
+      line, and the wide layout starts at 1500 px, not 1600.
 
 ## Open
 

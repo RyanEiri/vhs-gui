@@ -231,7 +231,9 @@ loudnorm, and a "Find Quiet Spot" noise-sample-window scan; see
 upscale reattach, Final Scale clamped to the model's internal scale, and a fix for
 the segfault on exit from a freed mpv update callback), `v0.4.0` (self-contained: no bash
 scripts, native upscale engine only, letterbox crop, the "Set up VapourSynth" button, and
-`.deb` packages for Ubuntu 24.04 and 26.04).
+`.deb` packages for Ubuntu 24.04 and 26.04), `v0.5.0` (the UI redesign: status bar, labelled rail,
+redesigned Capture/Library/Upscale views, failure banner and success toast; a user-stopped job is
+"stopped", not failed; changed upscale settings ask before discarding earlier segments).
 System install: the `.deb` (`/usr/bin/vhs-gui`, `/usr/share/applications/vhs-gui.desktop`,
 plugins in `/usr/lib/vhs-gui/vs-plugins`). `install-desktop.sh` is the older hand install
 into `/usr/local/bin` and `~/.local/share/applications`; remove those when using the package.
