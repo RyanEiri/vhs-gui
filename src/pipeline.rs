@@ -26,6 +26,9 @@ pub struct PipelineJob {
     /// Set once the job's primary process exits: `Some(true)` on a clean exit,
     /// `Some(false)` on a non-zero exit.  `None` while still running.
     pub exit_ok: Option<bool>,
+    /// Set when the user stopped the job (Cancel, or Stop after segment reaching its boundary), so
+    /// the non-zero exit that follows is not reported as a failure.
+    stopped: std::cell::Cell<bool>,
     /// Human-readable label shown in the UI (e.g. "VDecimate seg001.mkv")
     pub label: String,
     /// True once the child has exited (success or failure).
@@ -338,6 +341,7 @@ fn base_job(prep: SpawnPrep, child: Child, aux_child: Option<Child>, pgid: Pid) 
         aux_child,
         pgid,
         exit_ok: None,
+        stopped: std::cell::Cell::new(false),
         label: prep.label_str,
         done: false,
         current_frame: 0,
@@ -458,6 +462,7 @@ impl PipelineJob {
             aux_child: None,
             pgid,
             exit_ok: None,
+            stopped: std::cell::Cell::new(false),
             label: label.into(),
             done: false,
             current_frame: 0,
@@ -580,6 +585,7 @@ impl PipelineJob {
             aux_child: None,
             pgid: Pid::this(),
             exit_ok: None,
+            stopped: std::cell::Cell::new(false),
             label: prep.label_str,
             done: false,
             current_frame: 0,
@@ -764,6 +770,7 @@ impl PipelineJob {
     /// Also valid for a reattached job — `pgid` there is the still-live pid
     /// `check_lock` verified, and killpg on an exited group is a harmless no-op.
     pub fn cancel(&self) {
+        self.stopped.set(true);
         if self.child.is_some() || self.reattached {
             use nix::sys::signal::{Signal, killpg};
             let _ = killpg(self.pgid, Signal::SIGINT);
@@ -779,6 +786,11 @@ impl PipelineJob {
                 let _ = kill(Pid::from_raw(pid), Signal::SIGINT);
             }
         }
+    }
+
+    /// True once the user asked this job to stop.
+    pub fn was_stopped(&self) -> bool {
+        self.stopped.get()
     }
 
     /// Toggle SIGSTOP / SIGCONT on the entire process group.
@@ -1279,6 +1291,7 @@ mod reattach_tests {
         segment(&dir, 1);
         job.poll(); // it finished: SIGINT to the group
         assert!(!job.stopping_after_segment());
+        assert!(job.was_stopped(), "so its exit is not a failure");
         let status = child.wait().unwrap();
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
@@ -1297,6 +1310,7 @@ mod reattach_tests {
         segment(&dir, 1); // every segment is done: the job is concatenating
         job.poll();
         assert!(!job.stopping_after_segment(), "the request is dropped");
+        assert!(!job.was_stopped());
         assert!(
             child.try_wait().unwrap().is_none(),
             "and nothing is signalled"
