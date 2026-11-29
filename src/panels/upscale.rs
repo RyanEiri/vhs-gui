@@ -539,14 +539,21 @@ impl UpscalePanel {
                 self.vs_setup_finished = true;
             }
             let failed = job_failed(job.exit_ok, &job.output_path);
-            self.finished = Some(crate::panels::notice::Finished {
-                label: job.label.clone(),
-                failed,
-                output: job.output_path.clone(),
-                log: job.log_path().map(|p| p.to_path_buf()),
-            });
+            // A job the user stopped exits non-zero by design: say so, and keep it out of the
+            // failure banner. One that finished its output despite the stop counts as done.
+            let stopped = failed && job.was_stopped();
+            if !stopped {
+                self.finished = Some(crate::panels::notice::Finished {
+                    label: job.label.clone(),
+                    failed,
+                    output: job.output_path.clone(),
+                    log: job.log_path().map(|p| p.to_path_buf()),
+                });
+            }
             let chained = self.chain_after.take();
-            let finish_status = if failed {
+            let finish_status = if stopped {
+                format!("{} stopped \u{2014} start it again to resume", job.label)
+            } else if failed {
                 format!("{} FAILED", job.label)
             } else if job.is_upscale {
                 cleanup_upscale_work_dir(&job.output_path, &job.segments_dir)
