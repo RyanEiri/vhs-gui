@@ -155,6 +155,7 @@ DISPLAY=:0 ./target/debug/vhs-gui
   `scripts/pin-vs-requirements.py`; change the havsfunc pin only after QTGMC has been run with the new
   file (in a container).
 - **`scripts/package-deb.sh`** + **`packaging/`** — builds the `.deb` (release binary, desktop entry, icon,
+  man page `packaging/vhs-gui.1` (keep its flags, environment variables, files and exit codes in step with `main.rs`, `tools.rs` and `upscale/worker.rs`),
   licences, and the three plugin libraries from `scripts/build-vs-plugins.sh` in
   `/usr/lib/vhs-gui/vs-plugins`). Plugin search order lives in both `assets/vs/vhs_plugins.py`
   (`_DEFAULT_DIRS`) and `vs_stack::default_plugin_dirs`; a test keeps them in step.

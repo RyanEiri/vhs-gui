@@ -69,6 +69,11 @@ plugdir="$stage/usr/lib/vhs-gui/vs-plugins"
 mkdir -p "$plugdir"
 cp -a "$plugins"/libffms2.so* "$plugins/libfmtconv.so" "$plugins/libmiscfilters.so" "$plugdir/"
 
+# The man page is gzipped without a timestamp, as Debian policy asks.
+mkdir -p "$stage/usr/share/man/man1"
+gzip -9n <packaging/vhs-gui.1 >"$stage/usr/share/man/man1/vhs-gui.1.gz"
+chmod 644 "$stage/usr/share/man/man1/vhs-gui.1.gz"
+
 doc="$stage/usr/share/doc/vhs-gui"
 mkdir -p "$doc/licenses"
 install -m644 packaging/copyright "$doc/copyright"
