@@ -2,7 +2,7 @@
 
 Goal: one executable that needs no vhs-cli checkout and no bash scripts, shipped as a portable
 package. Work is done in phases, one branch and PR per phase. Tick a box in the same PR that
-finishes it. Last updated 2026-11-29.
+finishes it. Last updated 2026-11-30.
 
 ## What "self-contained" means here
 
@@ -101,20 +101,25 @@ finishes it. Last updated 2026-11-29.
       stay so it can resume; starting an upscale whose finished segments were made with other settings
       asks before discarding them. Known differences from the design: the disabled-step dashed outline is
       only on next-step buttons, Stop it has no tooltip, a job that fails to start shows only in the status
-      line, and the wide layout starts at 1500 px, not 1600.
+      line, and the wide layout starts at 1500 px, not 1600. The `.deb` also ships a man page
+      (`packaging/vhs-gui.1`, PR #37); `lintian` reports nothing. The discard prompt was tried in a
+      live upscale with the 26.04 package.
 
 ## Open
 
-- [ ] Anime and B&W native upscale on real material.
+- [ ] Soft knee Luma Crush (PR #38): test on dark tapes similar to Philadelphia, or on a recapture of it,
+      against Medium. Philadelphia (x2plus, Medium crush, +0.05) showed luma shimmer on dark pans;
+      Blackmail (Small crush, +0.02) did not. Whether the hard cut at luma 50 causes it is unproven.
+- [ ] Anime native upscale on real material (B&W film ran on a real master, Blackmail, 2026-11-29).
 - [ ] GUI test of VDecimate on an `EDIT_MASTER*.mkv`.
+- [ ] The GUI on a real Ubuntu 24.04 machine (both 0.5.0 packages install in clean containers).
 - [ ] Verify the INSTALL.md steps nobody ran: ncnn zip layout, model archive layouts, rebuilding the
       ROCm venv in a scratch location, a fresh VapourSynth install on 26.04 (vsrepo cannot run there:
       it needs a Python that imports `vapoursynth`, and R55 is a 3.12 build).
 - [ ] Monitor and capture cases not recorded as tried: timed stop that resumes the monitor, cancel.
-- [ ] Release from `feat/self-contained` (the installed `/usr/local/bin/vhs-gui` is still v0.3.5 and
-      lacks the long-capture fix; use the debug build for long captures until then).
+- [ ] Possible later: a temporal edge-stability check for upscale shimmer (not designed).
 
-## Phase 6: packaging (proposal, awaiting Ryan's decision)
+## Phase 6: packaging (done; only the AppImage is open)
 
 Facts (2026-11-07): the binary links only `libmpv.so.2` directly. The savoury1 PPA ships only the
 VapourSynth core (`vapoursynth`, `vapoursynth-python3`, `vspipe`, two libraries), no plugins, so on any
@@ -125,17 +130,11 @@ miscfilters is not on PyPI (licences: fmtconv WTFPL, miscfilters LGPL-2.1, both 
 no SPDX id upstream; `bestsource` is MIT and active). R82 is out; only R81 was tested. `cargo-deb` is
 not installed; `dpkg-deb`, `fakeroot`, `lintian` are.
 
-Recommended shape, replacing the earlier "two packages" idea:
-
-- [x] **6b, the `.deb`** (2026-11-15). `scripts/package-deb.sh` builds `dist/vhs-gui_<ver>-1_amd64.deb`
-      for the release it runs on (26.04 here; the plugins link the distro's FFmpeg, so one package
-      per release): binary, desktop entry, icon, copyright and the three plugin licences, and
-      `ffms2`/`fmtconv`/`miscfilters` in `/usr/lib/vhs-gui/vs-plugins`, which the embedded scripts and
-      `vs_stack` search after the user's own plugin folder. `Depends` come from `dpkg-shlibdeps` plus
-      `ffmpeg, sox`. `lintian` shows two warnings (no man page, changelog wording). Unpacked and
-      checked: layout, library resolution, plugins loading under R81 through `vhs_plugins.load`.
-      Not done: installing it with `apt` (Ryan), a 24.04 build. ffms2's licence is confirmed: MIT
-      source, with binaries that follow how FFmpeg was built.
+- [x] **6b, the `.deb`** (2026-11-15). `scripts/package-deb.sh` builds the package: binary, desktop entry,
+      icon, copyright, plugin licences, and `ffms2`/`fmtconv`/`miscfilters` in
+      `/usr/lib/vhs-gui/vs-plugins` (one package per Ubuntu release, since the plugins link that
+      release's FFmpeg). `Depends` come from `dpkg-shlibdeps` plus `ffmpeg, sox`. ffms2's licence is
+      confirmed: MIT source, with binaries that follow how FFmpeg was built.
 - [x] **Release 0.4.0 packaging** (2026-11-16). `scripts/package-deb.sh --container <release>` builds in a
       clean container of that release (`packaging/Dockerfile.build`, Rust pinned to 1.99.1), so the
       binary links that release's glibc and libmpv; packages are named
