@@ -271,24 +271,39 @@ pub fn resolve_brightness(b: &str) -> String {
     .to_string()
 }
 
+/// Luma at which the soft-knee crush switches from its curved toe to a straight line. Even, so
+/// that `SOFT_KNEE / 2` in the filter text is exact and agrees with `soft_toe`.
+const SOFT_KNEE: u32 = 50;
+const _: () = assert!(SOFT_KNEE.is_multiple_of(2));
+
 /// The pre-filter chain (`PRE_VF`, or `BW_FILTER` for B&W): `hqdn3d`, the B&W `hue=s=0`, an
-/// optional luma remap for `small`/`medium`/`heavy`, and `eq=brightness` unless it resolves to
-/// exactly `0`.
+/// optional luma remap for `small`/`medium`/`heavy` (a hard cut to 0 below a threshold) or `soft`
+/// (a curved toe that keeps shadow detail; the GUI's own preset, which the old scripts do not
+/// have), and `eq=brightness` unless it resolves to exactly `0`. The luma values assume 8-bit
+/// video, like the other presets: the masters and viewer copies are all 8-bit.
 pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<String, String> {
     let (remap_from, default_brightness) = match crush {
         "none" => (None, "0"),
         "small" => (Some((16, 239)), "0"),
         "medium" => (Some((50, 205)), "0.05"),
         "heavy" => (Some((70, 185)), "0.095"),
+        "soft" => (None, "0"),
         other => {
             return Err(format!(
-                "Unknown CRUSH preset '{other}' (expected: none|small|medium|heavy)"
+                "Unknown CRUSH preset '{other}' (expected: none|small|soft|medium|heavy)"
             ));
         }
     };
     let mut chain = String::from("hqdn3d=3:2:4:3");
     if variant == Variant::Bw {
         chain.push_str(",hue=s=0");
+    }
+    if crush == "soft" {
+        let (a, m) = soft_toe(SOFT_KNEE);
+        chain.push_str(&format!(
+            ",lutyuv=y='if(lt(val,{SOFT_KNEE}),{a:.6}*val*val,min(255,{m:.6}*(val-{})))'",
+            SOFT_KNEE / 2
+        ));
     }
     if let Some((from, span)) = remap_from {
         chain.push_str(&format!(
@@ -306,6 +321,15 @@ pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<Str
     } else {
         chain
     })
+}
+
+/// The soft-knee crush, the shape of the curve below `SOFT_KNEE` and above it. Returns `(a, m)`:
+/// below the knee `out = a * val^2`, above it `out = m * (val - knee / 2)`.
+fn soft_toe(knee: u32) -> (f64, f64) {
+    let k = f64::from(knee);
+    // Equal value and slope at the knee fix the line's slope `m`; white (255) stays at 255.
+    let m = 255.0 / (255.0 - k / 2.0);
+    (m / (2.0 * k), m)
 }
 
 /// `realesrgan-ncnn-vulkan` crashes on model names outside these families.
@@ -754,6 +778,47 @@ mod tests {
             "hqdn3d=3:2:4:3,eq=brightness=0.0"
         );
         assert!(pre_filter(Variant::Standard, "bogus", "").is_err());
+    }
+
+    #[test]
+    fn the_soft_knee_curve_is_smooth_keeps_the_ends_and_separates_shadows() {
+        let knee = f64::from(SOFT_KNEE);
+        let (a, m) = soft_toe(SOFT_KNEE);
+        let out = |v: f64| {
+            if v < knee {
+                a * v * v
+            } else {
+                m * (v - knee / 2.0)
+            }
+        };
+        assert_eq!(out(0.0), 0.0);
+        assert!((out(255.0) - 255.0).abs() < 1e-9, "white stays white");
+        // Same value and same slope on both sides of the knee: no visible step in a gradient.
+        let e = 1e-6;
+        assert!((out(knee - e) - out(knee)).abs() < 1e-4);
+        let slope = |v: f64| (out(v + e) - out(v)) / e;
+        assert!((slope(knee - 2.0 * e) - slope(knee + e)).abs() < 1e-3);
+        // The hard crush sends 20 and 30 both to 0; here they stay apart.
+        assert!(out(30.0) - out(20.0) > 1.0);
+        // Never decreasing.
+        assert!((0..255).all(|v| out(f64::from(v)) <= out(f64::from(v) + 1.0)));
+    }
+
+    #[test]
+    fn the_soft_preset_uses_the_curve_and_adds_no_brightness_unless_asked() {
+        let f = |v, c, b| pre_filter(v, c, b).unwrap();
+        assert_eq!(
+            f(Variant::Standard, "soft", ""),
+            "hqdn3d=3:2:4:3,lutyuv=y='if(lt(val,50),0.011087*val*val,min(255,1.108696*(val-25)))'"
+        );
+        assert_eq!(
+            f(Variant::Standard, "soft", "low"),
+            "hqdn3d=3:2:4:3,lutyuv=y='if(lt(val,50),0.011087*val*val,min(255,1.108696*(val-25)))',eq=brightness=0.02"
+        );
+        assert_eq!(
+            f(Variant::Bw, "soft", "none"),
+            "hqdn3d=3:2:4:3,hue=s=0,lutyuv=y='if(lt(val,50),0.011087*val*val,min(255,1.108696*(val-25)))'"
+        );
     }
 
     #[test]

@@ -10,16 +10,24 @@ pub enum CrushPreset {
     #[default]
     None,
     Small,
+    Soft,
     Medium,
     Heavy,
 }
 
 impl CrushPreset {
-    pub const ALL: &'static [Self] = &[Self::None, Self::Small, Self::Medium, Self::Heavy];
+    pub const ALL: &'static [Self] = &[
+        Self::None,
+        Self::Small,
+        Self::Soft,
+        Self::Medium,
+        Self::Heavy,
+    ];
     pub fn label(&self) -> &str {
         match self {
             Self::None => "None",
             Self::Small => "Small",
+            Self::Soft => "Soft knee",
             Self::Medium => "Medium",
             Self::Heavy => "Heavy",
         }
@@ -28,6 +36,7 @@ impl CrushPreset {
         match self {
             Self::None => "none",
             Self::Small => "small",
+            Self::Soft => "soft",
             Self::Medium => "medium",
             Self::Heavy => "heavy",
         }
@@ -304,6 +313,23 @@ mod tests {
     use super::*;
     use crate::upscale::plan::Variant;
     use std::path::Path;
+
+    #[test]
+    fn the_soft_knee_preset_is_listed_saved_and_sent_to_the_engine() {
+        assert!(CrushPreset::ALL.contains(&CrushPreset::Soft));
+        assert_eq!(CrushPreset::Soft.env_value(), "soft");
+        assert_eq!(CrushPreset::Soft.label(), "Soft knee");
+        #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+        struct T {
+            c: CrushPreset,
+        }
+        let text = toml::to_string(&T {
+            c: CrushPreset::Soft,
+        })
+        .unwrap();
+        assert_eq!(text.trim(), "c = \"soft\"");
+        assert_eq!(toml::from_str::<T>(&text).unwrap().c, CrushPreset::Soft);
+    }
 
     /// Every knob in the panel has to reach the job spec the engine runs.
     #[test]
