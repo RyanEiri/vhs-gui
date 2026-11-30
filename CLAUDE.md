@@ -112,7 +112,8 @@ DISPLAY=:0 ./target/debug/vhs-gui
 - **`src/config.rs`** — all hardcoded paths (data dirs,
   `upscale_work_root()` on a separate scratch drive).
 - **`src/settings.rs`** / **`src/persist.rs`** — upscale knobs (backend, model,
-  scale, CRUSH/BRIGHTNESS presets) and TOML settings persistence. A model with a
+  scale, CRUSH/BRIGHTNESS presets; Luma Crush is None, Small, Soft knee, Medium or Heavy, where Soft knee curves the blacks down smoothly
+  instead of cutting them to 0 and is the only preset the old scripts do not have) and TOML settings persistence. A model with a
   fixed native scale (e.g. `VHS-Sharpen-1x`) locks the internal scale, and
   `clamp_final_scale` keeps Final Scale something the scripts accept (<= and a
   divisor of the internal scale); both run at launch, not just in the panel.
