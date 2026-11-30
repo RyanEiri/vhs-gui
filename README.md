@@ -135,6 +135,10 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
   the embedded player as soon as it appears on disk, with a rolling near-live
   preview window. Ctrl+C/SIGINT during capture is a normal stop, not a failure.
 - **Capture length** — the **Cap** field arms a stop timer when a capture starts (it is disabled while capturing); **Stop after** / Set re-arms that timer up or down at any time, so a running capture can be extended as well as shortened. ffmpeg itself runs with a fixed 6 h safety cap as a backstop.
+- **Layout** — a status bar across the top shows the running capture (REC) or job (stage, progress,
+  time left, Pause, Stop after seg, Cancel) in every view; a labelled rail switches between Capture,
+  Library and Upscale and opens Tools, Folders and About. Cancel, Stop Capture and Stop it ask for a second
+  click in place. A failed job leaves a red banner with the log, and a finished one a short toast.
 - **Library panel** — five sections in display order: Viewer → Edit Master (VD) →
   Edit Master → Stabilized → Archival. Click any entry to open it in the player.
 - **Upscale engine** — a built-in engine, run as a detached worker so a job still outlives the GUI,
@@ -148,7 +152,8 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
 - **Upscale jobs** — dual progress bars (total segments / completed; upscaled frames
   / extracted frames for the active segment). Pause (SIGSTOP), Resume (SIGCONT),
   Stop after Segment (clean SIGINT at the next segment boundary), Cancel (immediate
-  SIGINT). A side-by-side "Original vs Upscaled" preview updates every 4 seconds
+  SIGINT). A stopped job is reported as stopped, not failed, and keeps its finished segments so it can
+  resume; changing the upscale settings before resuming asks whether to discard them. A side-by-side "Original vs Upscaled" preview updates every 4 seconds
   while a job runs. Final Scale is kept compatible with the model's internal
   scale (a 1x model such as VHS-Sharpen-1x forces 1x). A running job outlives the GUI: a new instance reattaches to
   it (identity-checked via the job's process-group lock) instead of starting a
@@ -167,15 +172,17 @@ starts and mpv plays the capture's own UDP preview.
 
 `vhs-gui` no longer calls any bash pipeline script. Done: the tools resolver, embedded VapourSynth
 scripts, Viewer Encode, Denoise and Denoise+QTGMC, capture and monitor, the upscale engine for all
-three variants (the only upscale engine since 2026-11-14), and letterbox detection with auto-crop.
-Left: VapourSynth setup on a fresh machine and a portable package. The plan and to-do list are in
+three variants, letterbox detection with auto-crop, "Set up VapourSynth" in the Tools window, and `.deb`
+packages for Ubuntu 24.04 and 26.04. Left: an optional AppImage. The plan and to-do list are in
 [`ROADMAP.md`](ROADMAP.md).
 
 ## System dependency notes
 
 - **Install steps for every external tool, with what was and was not tested: [`docs/INSTALL.md`](docs/INSTALL.md).**
-- **A `.deb`:** `scripts/package-deb.sh` builds one for the Ubuntu release it runs on (binary, desktop entry, and the
-  `ffms2`, `fmtconv` and `miscfilters` VapourSynth plugins); see section 0 of the install page.
+- **A `.deb`** for Ubuntu 24.04 and 26.04 is attached to each [release](https://github.com/RyanEiri/vhs-gui/releases)
+  (binary, desktop entry, man page `vhs-gui(1)`, and the `ffms2`, `fmtconv` and `miscfilters` VapourSynth
+  plugins). `scripts/package-deb.sh --container <release>` builds one in a clean container; see section 0 of the
+  install page.
 - Requires the `libmpv2` runtime.
 - System `ffmpeg` 8.0.1 at `/usr/bin/ffmpeg`; SoX for the audio-cleanup chain. Every external
   tool is found through one resolver (`src/tools.rs`): a `VHS_GUI_<TOOL>` environment override
@@ -192,4 +199,4 @@ Left: VapourSynth setup on a fresh machine and a portable package. The plan and 
   operations. `vspipe` embeds Python 3.12 (the system Python is 3.14), so keep the `libpython3.12`
   packages installed. R81 from PyPI (Python 3.14) also works: the plugin loader and a znedi3 shim
   handle it; see `ROADMAP.md` Phase 6a.
-- Built with Rust 1.98 (edition 2024) on Ubuntu 26.04.1.
+- Built with Rust 1.100 (edition 2024) on Ubuntu 26.04.1; the packages are built in containers with Rust 1.99.1.
