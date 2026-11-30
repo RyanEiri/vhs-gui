@@ -271,19 +271,23 @@ pub fn resolve_brightness(b: &str) -> String {
     .to_string()
 }
 
-/// Luma at which the soft-knee crush switches from its curved toe to a straight line.
+/// Luma at which the soft-knee crush switches from its curved toe to a straight line. Even, so
+/// that `SOFT_KNEE / 2` in the filter text is exact and agrees with `soft_toe`.
 const SOFT_KNEE: u32 = 50;
+const _: () = assert!(SOFT_KNEE.is_multiple_of(2));
 
 /// The pre-filter chain (`PRE_VF`, or `BW_FILTER` for B&W): `hqdn3d`, the B&W `hue=s=0`, an
-/// optional luma remap for `small`/`medium`/`heavy`, and `eq=brightness` unless it resolves to
-/// exactly `0`.
+/// optional luma remap for `small`/`medium`/`heavy` (a hard cut to 0 below a threshold) or `soft`
+/// (a curved toe that keeps shadow detail; the GUI's own preset, which the old scripts do not
+/// have), and `eq=brightness` unless it resolves to exactly `0`. The luma values assume 8-bit
+/// video, like the other presets: the masters and viewer copies are all 8-bit.
 pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<String, String> {
     let (remap_from, default_brightness) = match crush {
         "none" => (None, "0"),
         "small" => (Some((16, 239)), "0"),
         "medium" => (Some((50, 205)), "0.05"),
         "heavy" => (Some((70, 185)), "0.095"),
-        "soft" => (None, "0.02"),
+        "soft" => (None, "0"),
         other => {
             return Err(format!(
                 "Unknown CRUSH preset '{other}' (expected: none|small|soft|medium|heavy)"
@@ -801,10 +805,14 @@ mod tests {
     }
 
     #[test]
-    fn the_soft_preset_uses_the_curve_and_a_light_brightness_lift() {
+    fn the_soft_preset_uses_the_curve_and_adds_no_brightness_unless_asked() {
         let f = |v, c, b| pre_filter(v, c, b).unwrap();
         assert_eq!(
             f(Variant::Standard, "soft", ""),
+            "hqdn3d=3:2:4:3,lutyuv=y='if(lt(val,50),0.011087*val*val,min(255,1.108696*(val-25)))'"
+        );
+        assert_eq!(
+            f(Variant::Standard, "soft", "low"),
             "hqdn3d=3:2:4:3,lutyuv=y='if(lt(val,50),0.011087*val*val,min(255,1.108696*(val-25)))',eq=brightness=0.02"
         );
         assert_eq!(

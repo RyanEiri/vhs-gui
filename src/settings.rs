@@ -310,9 +310,12 @@ impl UpscaleSettings {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::upscale::plan::Variant;
+    use std::path::Path;
+
     #[test]
     fn the_soft_knee_preset_is_listed_saved_and_sent_to_the_engine() {
-        use super::CrushPreset;
         assert!(CrushPreset::ALL.contains(&CrushPreset::Soft));
         assert_eq!(CrushPreset::Soft.env_value(), "soft");
         assert_eq!(CrushPreset::Soft.label(), "Soft knee");
@@ -327,10 +330,6 @@ mod tests {
         assert_eq!(text.trim(), "c = \"soft\"");
         assert_eq!(toml::from_str::<T>(&text).unwrap().c, CrushPreset::Soft);
     }
-
-    use super::*;
-    use crate::upscale::plan::Variant;
-    use std::path::Path;
 
     /// Every knob in the panel has to reach the job spec the engine runs.
     #[test]
