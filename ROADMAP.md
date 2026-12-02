@@ -2,7 +2,7 @@
 
 Goal: one executable that needs no vhs-cli checkout and no bash scripts, shipped as a portable
 package. Work is done in phases, one branch and PR per phase. Tick a box in the same PR that
-finishes it. Last updated 2026-11-30.
+finishes it. Last updated 2026-12-02.
 
 ## What "self-contained" means here
 
@@ -107,9 +107,9 @@ finishes it. Last updated 2026-11-30.
 
 ## Open
 
-- [ ] Soft knee Luma Crush (PR #38): test on dark tapes similar to Philadelphia, or on a recapture of it,
-      against Medium. Philadelphia (x2plus, Medium crush, +0.05) showed luma shimmer on dark pans;
-      Blackmail (Small crush, +0.02) did not. Whether the hard cut at luma 50 causes it is unproven.
+- [ ] Soft knee Luma Crush (PR #38): dark scenes looked good on Rocky IV (x2plus, Soft knee, Low brightness,
+      2026-12-01). Still to check: pans for the luma shimmer seen on Philadelphia (x2plus, Medium crush, +0.05;
+      Blackmail with Small crush and +0.02 did not show it). Whether the hard cut at luma 50 causes it is unproven.
 - [ ] Anime native upscale on real material (B&W film ran on a real master, Blackmail, 2026-11-29).
 - [ ] GUI test of VDecimate on an `EDIT_MASTER*.mkv`.
 - [ ] The GUI on a real Ubuntu 24.04 machine (both 0.5.0 packages install in clean containers).
@@ -118,6 +118,9 @@ finishes it. Last updated 2026-11-30.
       it needs a Python that imports `vapoursynth`, and R55 is a 3.12 build).
 - [ ] Monitor and capture cases not recorded as tried: timed stop that resumes the monitor, cancel.
 - [ ] Possible later: a temporal edge-stability check for upscale shimmer (not designed).
+- [ ] Possible later: chroma halo detection. Halos come from the tape, so they appear in the source, not
+      from upscale settings. Four example frames from Rocky IV are saved outside the repo with lossless source
+      clips; a first attempt was dropped. Nothing is designed or built.
 
 ## Phase 6: packaging (done; only the AppImage is open)
 
