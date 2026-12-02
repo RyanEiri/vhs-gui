@@ -2,7 +2,7 @@
 
 Goal: one executable that needs no vhs-cli checkout and no bash scripts, shipped as a portable
 package. Work is done in phases, one branch and PR per phase. Tick a box in the same PR that
-finishes it. Last updated 2026-11-30.
+finishes it. Last updated 2026-12-02.
 
 ## What "self-contained" means here
 
