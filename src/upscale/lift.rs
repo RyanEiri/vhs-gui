@@ -229,6 +229,32 @@ pub fn affected_segments(
     out
 }
 
+/// What to tell the user when finished segments are about to be redone because the ranges changed.
+/// `segments` are the 0-based `seg_NNN` numbers; the message uses the progress display's 1-based
+/// "segment N". `None` when nothing is redone.
+pub fn redo_message(segments: &[u64]) -> Option<String> {
+    let mut nums: Vec<u64> = segments.iter().map(|i| i + 1).collect();
+    nums.sort_unstable();
+    nums.dedup();
+    let list = match nums.as_slice() {
+        [] => return None,
+        [one] => format!("segment {one}"),
+        [first, .., last] if nums.len() > 6 => {
+            format!("{} segments ({first} to {last})", nums.len())
+        }
+        [first, .., last] if (last - first) as usize == nums.len() - 1 => {
+            format!("segments {first} to {last}")
+        }
+        many => {
+            let shown: Vec<String> = many.iter().map(u64::to_string).collect();
+            format!("segments {}", shown.join(", "))
+        }
+    };
+    Some(format!(
+        "shadow lift ranges changed: re-rendering {list}, the rest is kept"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,6 +373,27 @@ mod tests {
         ] {
             assert_eq!(from_fingerprint(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_redo_message_names_segments_the_way_the_progress_display_numbers_them() {
+        assert_eq!(redo_message(&[]), None);
+        // seg_009 is "segment 10" in the progress display.
+        assert_eq!(
+            redo_message(&[9]).unwrap(),
+            "shadow lift ranges changed: re-rendering segment 10, the rest is kept"
+        );
+        assert!(
+            redo_message(&[9, 10])
+                .unwrap()
+                .contains("segments 10 to 11")
+        );
+        assert!(redo_message(&[9, 12]).unwrap().contains("segments 10, 13"));
+        assert!(
+            redo_message(&(0..8).collect::<Vec<_>>())
+                .unwrap()
+                .contains("8 segments (1 to 8)")
+        );
     }
 
     #[test]

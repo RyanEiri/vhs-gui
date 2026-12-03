@@ -1065,6 +1065,31 @@ impl UpscalePanel {
         (!changed.is_empty()).then_some((changed, segments))
     }
 
+    /// The finished segments a changed shadow lift will redo, as a sentence for the status line:
+    /// the engine does it silently in the worker log, so the user would not know why a segment they
+    /// had is being done again. `None` when the ranges are unchanged or nothing finished is touched.
+    fn lift_redo_note(
+        input: &std::path::Path,
+        cfg: &Config,
+        spec: &crate::upscale::plan::JobSpec,
+    ) -> Option<String> {
+        use crate::upscale::plan::lift;
+        let work_dir = Self::work_dir_for(input, cfg);
+        let saved = std::fs::read_to_string(work_dir.join("run_config.txt")).ok()?;
+        let old = lift::from_fingerprint(&saved)?;
+        // The first-frame time is not known here; it shifts a range by a few hundredths of a second.
+        let stale: Vec<u64> = lift::affected_segments(&old, &spec.lift, spec.segment_secs, 0.0)
+            .into_iter()
+            .filter(|i| {
+                work_dir
+                    .join("segments")
+                    .join(crate::upscale::plan::Layout::segment_name(*i))
+                    .is_file()
+            })
+            .collect();
+        lift::redo_message(&stale)
+    }
+
     fn launch_upscale(
         &mut self,
         label: String,
@@ -1131,6 +1156,7 @@ impl UpscalePanel {
         if has_square_pixels(&input, cfg) {
             spec.target_dar.clear();
         }
+        let redo_note = Self::lift_redo_note(&input, cfg, &spec);
         match crate::upscale::start_worker(&spec, label, &cfg.log_dir()) {
             Ok(job) => {
                 let job = job.with_upscale_tracking(seg_dir, output, seg_secs);
@@ -1140,6 +1166,9 @@ impl UpscalePanel {
                 }
                 if !spec.lift.is_empty() {
                     *status = format!("{status} (shadow lift: {} range(s))", spec.lift.len());
+                }
+                if let Some(note) = redo_note {
+                    *status = format!("{status}; {note}");
                 }
                 self.last_preview_at = None;
                 self.last_preview_frames = 0;
@@ -2069,6 +2098,60 @@ mod conflicting_work_tests {
         let found = UpscalePanel::conflicting_work(input, &cfg, &spec);
         let _ = fs::remove_dir_all(&root);
         found
+    }
+
+    /// The note for a job whose lift ranges are `now` over a work dir made with `before`, which has
+    /// finished segments `done` (0-based).
+    fn redo_note(
+        name: &str,
+        before: &[plan::LiftRange],
+        now: &[plan::LiftRange],
+        done: &[u64],
+    ) -> Option<String> {
+        let root =
+            std::env::temp_dir().join(format!("vhs-gui-lift-note-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg = Config {
+            work_root: root.clone(),
+            ..Config::default()
+        };
+        let input = Path::new("/in/clip.mkv");
+        let mut spec = UpscaleSettings::default().to_job_spec(
+            Variant::Standard,
+            input,
+            Path::new("/out/clip.mkv"),
+            &cfg.upscale_work_root(),
+        );
+        spec.lift = before.to_vec();
+        let work = root.join("clip");
+        fs::create_dir_all(work.join("segments")).unwrap();
+        for i in done {
+            fs::write(
+                work.join("segments").join(plan::Layout::segment_name(*i)),
+                b"data",
+            )
+            .unwrap();
+        }
+        fs::write(
+            work.join("run_config.txt"),
+            plan::fingerprint(&spec, "30000/1001", "hqdn3d=3:2:4:3"),
+        )
+        .unwrap();
+        spec.lift = now.to_vec();
+        let note = UpscalePanel::lift_redo_note(input, &cfg, &spec);
+        let _ = fs::remove_dir_all(&root);
+        note
+    }
+
+    #[test]
+    fn a_new_shadow_lift_range_says_which_finished_segment_is_redone() {
+        let r = plan::LiftRange::new(296.0, 298.4, 4.0);
+        let note = redo_note("add", &[], &[r], &[8, 9, 10]).unwrap();
+        // seg_009 is "segment 10" in the progress display.
+        assert!(note.contains("re-rendering segment 10,"), "{note}");
+        // Same ranges, or a range whose segment is not finished yet: nothing to say.
+        assert_eq!(redo_note("same", &[r], &[r], &[8, 9]), None);
+        assert_eq!(redo_note("pending", &[], &[r], &[0, 1, 2]), None);
     }
 
     #[test]
