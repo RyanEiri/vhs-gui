@@ -5,6 +5,7 @@ use crate::panels::ViewMode;
 use crate::settings::{
     Backend, BrightnessPreset, CrushPreset, UpscaleSettings, preset_models_dirs,
 };
+use crate::upscale::lift::LiftRange;
 use crate::v4l2::V4l2Controls;
 
 // -----------------------------------------------------------------------
@@ -78,6 +79,8 @@ pub struct AppSettings {
     pub paths: PersistedPaths,
     /// Library sections the user opened or closed by hand, by name.
     pub library_sections: BTreeMap<String, bool>,
+    /// Shadow lift ranges by input file path, so a resumed upscale uses the same set.
+    pub shadow_lift: BTreeMap<String, Vec<LiftRange>>,
 }
 
 impl AppSettings {
@@ -153,6 +156,7 @@ impl AppSettings {
         upscale: &UpscaleSettings,
         work_root_input: &str,
         library_sections: &BTreeMap<String, bool>,
+        shadow_lift: BTreeMap<String, Vec<LiftRange>>,
     ) -> Self {
         fn non_empty(s: &str) -> Option<String> {
             let t = s.trim();
@@ -181,6 +185,7 @@ impl AppSettings {
                 work_root: non_empty(work_root_input),
             },
             library_sections: library_sections.clone(),
+            shadow_lift,
         }
     }
 }
@@ -222,6 +227,20 @@ mod tests {
     }
 
     #[test]
+    fn shadow_lift_ranges_round_trip_and_older_files_load_without_them() {
+        let mut settings = AppSettings::default();
+        settings.shadow_lift.insert(
+            "/v/EDIT_MASTER-X_VD.mkv".into(),
+            vec![LiftRange::new(296.0, 298.4, 4.0)],
+        );
+        let back: AppSettings =
+            toml::from_str(&toml::to_string_pretty(&settings).unwrap()).unwrap();
+        assert_eq!(back.shadow_lift, settings.shadow_lift);
+        let old: AppSettings = toml::from_str("[upscale]\ncrf = 19\n").unwrap();
+        assert!(old.shadow_lift.is_empty());
+    }
+
+    #[test]
     fn library_sections_round_trip_and_older_files_load_without_them() {
         let sections =
             BTreeMap::from([("Viewer".to_owned(), true), ("Archival".to_owned(), false)]);
@@ -240,8 +259,14 @@ mod tests {
     fn capture_from_blank_input_yields_none() {
         let v4l2 = V4l2Controls::new("/dev/video0");
         let upscale = UpscaleSettings::default();
-        let settings =
-            AppSettings::capture_from(&ViewMode::Monitor, &v4l2, &upscale, "  ", &BTreeMap::new());
+        let settings = AppSettings::capture_from(
+            &ViewMode::Monitor,
+            &v4l2,
+            &upscale,
+            "  ",
+            &BTreeMap::new(),
+            BTreeMap::new(),
+        );
         assert!(settings.paths.work_root.is_none());
     }
 }

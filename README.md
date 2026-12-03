@@ -149,6 +149,12 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
   Viewer Encode, and all upscale variants as background jobs. Only one job runs at a
   time; buttons are disabled while busy.
 - **Audio Cleanup** — native hum notch, SoX noise reduction and two-pass loudnorm for Edit Master, Edit Master (VD) and Viewer files, plus a **Find Quiet Spot** scan to pick the noise-sample window.
+- **Shadow Lift** — for a very dark shot whose detail the film-wide Luma Crush buries. **Shadow Lift…** (under
+  each Upscale group) takes a start and end time per range, typed as the player shows them (`4:56`, `1:02:03`),
+  and a strength (default x4). Inside a range the upscale stretches the dark luma from level 20 up instead of
+  applying the crush and brightness; everything else is unchanged. The ranges are saved per file, and
+  adding, removing or changing one while resuming re-renders only the 30 s segments it touches, without the
+  "discard earlier work?" prompt. A range with a typo stops the job from starting.
 - **Upscale jobs** — dual progress bars (total segments / completed; upscaled frames
   / extracted frames for the active segment). Pause (SIGSTOP), Resume (SIGCONT),
   Stop after Segment (clean SIGINT at the next segment boundary), Cancel (immediate

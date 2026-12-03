@@ -24,6 +24,7 @@ pub enum ActionId {
     /// is also the start of the job's label ("Upscale Film EDIT_MASTER-X_VD.mkv").
     Upscale(Variant, &'static str),
     DetectLetterbox,
+    ShadowLift,
     AudioCleanup,
     Rename,
 }
@@ -95,6 +96,11 @@ fn picture_and_sound() -> Group {
                 ActionId::DetectLetterbox,
                 "Detect Letterbox",
                 "Detect Letterbox",
+            )],
+            vec![plain(
+                ActionId::ShadowLift,
+                "Shadow Lift…",
+                "Shadow Lift...",
             )],
             vec![
                 plain(ActionId::FixSync, "Fix A/V Sync", "Fix A/V Sync"),
@@ -228,15 +234,18 @@ pub fn groups(kind: &FileKind) -> Vec<Group> {
             ),
             group(
                 "Upscale",
-                vec![vec![
-                    plain(Upscale(Variant::Standard, "Upscale"), "Upscale", "Upscale"),
-                    plain(Upscale(Variant::Bw, "Upscale B&W"), "B&W", "Upscale B&W"),
-                    plain(
-                        Upscale(Variant::Anime, "Upscale Anime"),
-                        "Anime",
-                        "Upscale Anime",
-                    ),
-                ]],
+                vec![
+                    vec![
+                        plain(Upscale(Variant::Standard, "Upscale"), "Upscale", "Upscale"),
+                        plain(Upscale(Variant::Bw, "Upscale B&W"), "B&W", "Upscale B&W"),
+                        plain(
+                            Upscale(Variant::Anime, "Upscale Anime"),
+                            "Anime",
+                            "Upscale Anime",
+                        ),
+                    ],
+                    vec![plain(ShadowLift, "Shadow Lift…", "Shadow Lift...")],
+                ],
             ),
             group(
                 "Sound",
@@ -441,6 +450,7 @@ mod tests {
                 "Fix A/V Sync",
                 "Audio Cleanup...",
                 "Detect Letterbox",
+                "Shadow Lift...",
             ])
         );
         assert_eq!(
@@ -453,6 +463,7 @@ mod tests {
                 "Fix A/V Sync",
                 "Audio Cleanup...",
                 "Detect Letterbox",
+                "Shadow Lift...",
             ])
         );
         assert_eq!(
@@ -461,6 +472,7 @@ mod tests {
                 "Upscale",
                 "Upscale B&W",
                 "Upscale Anime",
+                "Shadow Lift...",
                 "Fix A/V Sync",
                 "Audio Cleanup...",
                 "Rename…",

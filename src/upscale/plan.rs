@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::crop::Crop;
 pub use crate::settings::Backend;
+pub use crate::upscale::lift::{self, LiftRange};
 
 /// Which of the three scripts a job stands in for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +93,10 @@ pub struct JobSpec {
     /// Letterbox crop applied before everything else in the filter chain. Old job files have none.
     #[serde(default)]
     pub crop: Option<Crop>,
+    /// Shadow lift for typed time ranges, applied instead of the crush and brightness there. Old
+    /// job files have none.
+    #[serde(default)]
+    pub lift: Vec<LiftRange>,
 }
 
 impl JobSpec {
@@ -122,6 +127,7 @@ impl JobSpec {
             batch_size: None,
             skip_sync_fix: false,
             crop: None,
+            lift: Vec::new(),
         }
     }
 
@@ -276,12 +282,28 @@ pub fn resolve_brightness(b: &str) -> String {
 const SOFT_KNEE: u32 = 50;
 const _: () = assert!(SOFT_KNEE.is_multiple_of(2));
 
-/// The pre-filter chain (`PRE_VF`, or `BW_FILTER` for B&W): `hqdn3d`, the B&W `hue=s=0`, an
-/// optional luma remap for `small`/`medium`/`heavy` (a hard cut to 0 below a threshold) or `soft`
-/// (a curved toe that keeps shadow detail; the GUI's own preset, which the old scripts do not
-/// have), and `eq=brightness` unless it resolves to exactly `0`. The luma values assume 8-bit
-/// video, like the other presets: the masters and viewer copies are all 8-bit.
-pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<String, String> {
+/// The pieces of the pre-filter chain, so a shadow lift can switch the crush and the brightness
+/// off for its frames. `head` is `hqdn3d` and the B&W `hue=s=0`.
+struct FilterParts {
+    head: String,
+    /// The luma remap (`lutyuv`) for the crush preset, if it has one.
+    crush: Option<String>,
+    /// `eq=brightness=...` unless the brightness resolves to exactly `0`.
+    brightness: Option<String>,
+}
+
+impl FilterParts {
+    fn chain(&self) -> String {
+        let mut chain = self.head.clone();
+        for part in self.crush.iter().chain(&self.brightness) {
+            chain.push(',');
+            chain.push_str(part);
+        }
+        chain
+    }
+}
+
+fn filter_parts(variant: Variant, crush: &str, brightness: &str) -> Result<FilterParts, String> {
     let (remap_from, default_brightness) = match crush {
         "none" => (None, "0"),
         "small" => (Some((16, 239)), "0"),
@@ -294,20 +316,21 @@ pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<Str
             ));
         }
     };
-    let mut chain = String::from("hqdn3d=3:2:4:3");
+    let mut head = String::from("hqdn3d=3:2:4:3");
     if variant == Variant::Bw {
-        chain.push_str(",hue=s=0");
+        head.push_str(",hue=s=0");
     }
+    let mut remap = None;
     if crush == "soft" {
         let (a, m) = soft_toe(SOFT_KNEE);
-        chain.push_str(&format!(
-            ",lutyuv=y='if(lt(val,{SOFT_KNEE}),{a:.6}*val*val,min(255,{m:.6}*(val-{})))'",
+        remap = Some(format!(
+            "lutyuv=y='if(lt(val,{SOFT_KNEE}),{a:.6}*val*val,min(255,{m:.6}*(val-{})))'",
             SOFT_KNEE / 2
         ));
     }
     if let Some((from, span)) = remap_from {
-        chain.push_str(&format!(
-            ",lutyuv=y='if(lt(val,{from}),0,min(255,(val-{from})*255/{span}))'"
+        remap = Some(format!(
+            "lutyuv=y='if(lt(val,{from}),0,min(255,(val-{from})*255/{span}))'"
         ));
     }
     let b = if brightness.is_empty() {
@@ -316,11 +339,60 @@ pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<Str
         brightness
     };
     let b = resolve_brightness(b);
-    Ok(if b != "0" {
-        format!("{chain},eq=brightness={b}")
-    } else {
-        chain
+    Ok(FilterParts {
+        head,
+        crush: remap,
+        brightness: (b != "0").then(|| format!("eq=brightness={b}")),
     })
+}
+
+/// The pre-filter chain (`PRE_VF`, or `BW_FILTER` for B&W): `hqdn3d`, the B&W `hue=s=0`, an
+/// optional luma remap for `small`/`medium`/`heavy` (a hard cut to 0 below a threshold) or `soft`
+/// (a curved toe that keeps shadow detail; the GUI's own preset, which the old scripts do not
+/// have), and `eq=brightness` unless it resolves to exactly `0`. The luma values assume 8-bit
+/// video, like the other presets: the masters and viewer copies are all 8-bit.
+pub fn pre_filter(variant: Variant, crush: &str, brightness: &str) -> Result<String, String> {
+    filter_parts(variant, crush, brightness).map(|p| p.chain())
+}
+
+/// The pre-filter for one segment. A segment no shadow-lift range touches gets `base` unchanged
+/// (the job's filter, crop included), so it is byte for byte what a job without ranges makes. In a
+/// segment a range touches, the crush and brightness are switched off for the range's frames and
+/// the lift is switched on, using the frames' source timestamps (extraction keeps them).
+pub fn segment_filter(
+    spec: &JobSpec,
+    base: &str,
+    win: &Window,
+    origin: f64,
+) -> Result<String, String> {
+    let touching = lift::overlapping(&spec.lift, origin, win.lo, win.hi);
+    if touching.is_empty() {
+        return Ok(base.to_string());
+    }
+    let parts = filter_parts(spec.variant, &spec.crush, &spec.brightness)?;
+    let outside = format!("not({})", lift::inside(&touching, origin));
+    let mut chain = parts.head;
+    if let Some(crush) = &parts.crush {
+        chain.push_str(&format!(",{crush}:enable='{outside}'"));
+    }
+    for range in &touching {
+        chain.push(',');
+        chain.push_str(&lift::lift_filter(range, origin));
+    }
+    if let Some(brightness) = &parts.brightness {
+        chain.push_str(&format!(",{brightness}:enable='{outside}'"));
+    }
+    Ok(with_crop(&chain, spec.crop.as_ref()))
+}
+
+/// A `run_config.txt` without its `LIFT=` line: what must match for a resume to be allowed, since
+/// a change of ranges only re-renders the segments it touches.
+pub fn without_lift(config: &str) -> String {
+    config
+        .lines()
+        .filter(|l| !l.starts_with("LIFT="))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The soft-knee crush, the shape of the curve below `SOFT_KNEE` and above it. Returns `(a, m)`:
@@ -379,6 +451,8 @@ pub fn fingerprint(spec: &JobSpec, fps: &str, filter: &str) -> String {
         lines.push("VS_TFF=1".into());
         lines.push("VS_DECOMB_PRESET=Fast".into());
     }
+    // Only when there are ranges, so a job without any writes what it always did.
+    lines.extend(lift::fingerprint_line(&spec.lift));
     lines.join("\n")
 }
 
@@ -748,6 +822,103 @@ mod tests {
         spec.crop = Some(LETTERBOX);
         let back: JobSpec = toml::from_str(&toml::to_string(&spec).unwrap()).unwrap();
         assert_eq!(back.crop, Some(LETTERBOX));
+    }
+
+    const LIFTED: LiftRange = LiftRange {
+        start: 296.0,
+        end: 299.0,
+        gain: 4.0,
+    };
+
+    fn lift_window(i: u64) -> Window {
+        segment_window(i, 30, 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_segment_no_lift_range_touches_keeps_the_job_filter_byte_for_byte() {
+        let mut spec = spec();
+        spec.crush = "soft".into();
+        spec.brightness = "low".into();
+        spec.lift = vec![LIFTED];
+        let base = with_crop(
+            &pre_filter(spec.variant, &spec.crush, &spec.brightness).unwrap(),
+            spec.crop.as_ref(),
+        );
+        for i in [0, 8, 10, 200] {
+            assert_eq!(
+                segment_filter(&spec, &base, &lift_window(i), 0.0).unwrap(),
+                base
+            );
+        }
+    }
+
+    #[test]
+    fn a_touched_segment_switches_the_crush_and_brightness_off_and_the_lift_on_inside_the_range() {
+        let mut spec = spec();
+        spec.crush = "soft".into();
+        spec.brightness = "low".into();
+        spec.lift = vec![LIFTED];
+        let base = "unused";
+        let got = segment_filter(&spec, base, &lift_window(9), 0.0).unwrap();
+        let outside = "not(gte(t,296.000)*lt(t,299.000))";
+        let (a, m) = soft_toe(SOFT_KNEE);
+        assert_eq!(
+            got,
+            format!(
+                "hqdn3d=3:2:4:3,lutyuv=y='if(lt(val,50),{a:.6}*val*val,min(255,{m:.6}*(val-25)))':enable='{outside}',\
+                 lutyuv=y='clip((val-20)*4+16,16,235)':enable='gte(t,296.000)*lt(t,299.000)',\
+                 eq=brightness=0.02:enable='{outside}'"
+            )
+        );
+        // With the crush off and no brightness there is nothing to switch off.
+        spec.crush = "none".into();
+        spec.brightness = "none".into();
+        assert_eq!(
+            segment_filter(&spec, base, &lift_window(9), 0.0).unwrap(),
+            "hqdn3d=3:2:4:3,lutyuv=y='clip((val-20)*4+16,16,235)':enable='gte(t,296.000)*lt(t,299.000)'"
+        );
+    }
+
+    #[test]
+    fn the_lift_follows_the_sources_first_frame_time_and_keeps_the_crop_in_front() {
+        let mut spec = spec();
+        spec.lift = vec![LIFTED];
+        spec.crop = Some(LETTERBOX);
+        let got =
+            segment_filter(&spec, "unused", &segment_window(9, 30, 0.021, 0.0), 0.021).unwrap();
+        assert!(
+            got.starts_with("crop=720:276:0:98,hqdn3d=3:2:4:3,"),
+            "{got}"
+        );
+        assert!(got.contains("gte(t,296.021)*lt(t,299.021)"), "{got}");
+    }
+
+    #[test]
+    fn ranges_change_the_fingerprint_only_by_one_line_and_none_changes_nothing() {
+        let mut spec = spec();
+        let plain = fingerprint(&spec, "30000/1001", "hqdn3d=3:2:4:3");
+        assert!(!plain.contains("LIFT"));
+        spec.lift = vec![LIFTED];
+        let lifted = fingerprint(&spec, "30000/1001", "hqdn3d=3:2:4:3");
+        assert_eq!(lifted, format!("{plain}\nLIFT=296.000-299.000@4"));
+        assert_eq!(without_lift(&lifted), without_lift(&plain));
+        assert_eq!(without_lift(&lifted), plain);
+    }
+
+    #[test]
+    fn an_old_job_file_without_lift_ranges_loads_and_ranges_round_trip_beside_a_crop() {
+        let mut spec = spec();
+        let text = toml::to_string(&spec).unwrap();
+        let old = text
+            .lines()
+            .filter(|l| !l.starts_with("lift"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(toml::from_str::<JobSpec>(&old).unwrap(), spec);
+        spec.crop = Some(LETTERBOX);
+        spec.lift = vec![LIFTED, LiftRange::new(400.0, 401.5, 5.0)];
+        let back: JobSpec = toml::from_str(&toml::to_string(&spec).unwrap()).unwrap();
+        assert_eq!(back, spec);
     }
 
     #[test]

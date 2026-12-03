@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod letterbox;
+pub mod lift;
 pub mod monitor;
 pub mod notice;
 pub mod status_bar;

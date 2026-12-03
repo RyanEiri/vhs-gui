@@ -63,6 +63,7 @@ impl App {
         upscale
             .library
             .set_section_overrides(saved.library_sections.clone());
+        upscale.lift = crate::panels::lift::ShadowLift::from_saved(&saved.shadow_lift);
 
         let paths_work_root_input = saved.paths.work_root.clone().unwrap_or_default();
 
@@ -632,6 +633,7 @@ impl eframe::App for App {
                 &self.upscale.settings,
                 &self.paths_work_root_input,
                 self.upscale.library.section_overrides(),
+                self.upscale.lift.to_saved(),
             )
             .save();
         }
@@ -816,6 +818,10 @@ impl eframe::App for App {
                     }
                 }
             }
+        }
+
+        if self.upscale.lift.take_changed() {
+            self.arm_save();
         }
 
         // Starting an upscale from the Library shows it in the Upscale view.

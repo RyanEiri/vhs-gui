@@ -274,6 +274,8 @@ impl<'a> Engine<'a> {
             c.validate(src_w, src_h)
                 .map_err(|e| anyhow!("invalid letterbox crop: {e}"))?;
         }
+        plan::lift::validate(&spec.lift, duration)
+            .map_err(|e| anyhow!("invalid shadow lift range: {e}"))?;
         let size = plan::output_size(
             src_w,
             src_h,
@@ -323,6 +325,25 @@ impl<'a> Engine<'a> {
             && has_segments
             && !self.spec.allow_mixed
             && old != payload
+            && plan::without_lift(&old) == plan::without_lift(&payload)
+        {
+            // Only the shadow lift ranges changed: redo the segments they touch and keep the rest.
+            let stale = plan::lift::affected_segments(
+                &plan::lift::from_fingerprint(&old),
+                &self.spec.lift,
+                self.spec.segment_secs,
+            );
+            let mut redone = 0;
+            for i in stale {
+                if fs::remove_file(l.segment_path(i)).is_ok() {
+                    redone += 1;
+                }
+            }
+            println!("Shadow lift ranges changed: re-rendering {redone} segment(s).");
+        } else if let Ok(old) = fs::read_to_string(&l.config_file)
+            && has_segments
+            && !self.spec.allow_mixed
+            && old != payload
         {
             bail!(
                 "existing segments found, but current configuration differs from the \
@@ -363,6 +384,14 @@ impl<'a> Engine<'a> {
         println!("Output          : {}x{}", ctx.size.0, ctx.size.1);
         if !ctx.filter.is_empty() {
             println!("Pre-filter      : {}", ctx.filter);
+        }
+        for r in &s.lift {
+            println!(
+                "Shadow lift     : {} to {}, strength {}",
+                plan::lift::format_time(r.start),
+                plan::lift::format_time(r.end),
+                r.gain
+            );
         }
         println!();
     }
@@ -414,7 +443,9 @@ impl<'a> Engine<'a> {
             }
             let window =
                 plan::segment_window(i, self.spec.segment_secs, ctx.origin, ctx.start_time);
-            self.ffmpeg(&plan::extract_args(self.spec, l, &window, &ctx.filter))?;
+            let filter = plan::segment_filter(self.spec, &ctx.filter, &window, ctx.origin)
+                .map_err(|e| anyhow!(e))?;
+            self.ffmpeg(&plan::extract_args(self.spec, l, &window, &filter))?;
 
             if Self::count_frames(&l.frames_dir) == 0 {
                 eprintln!("  -> No frames extracted for this segment; stopping.");
@@ -737,6 +768,97 @@ mod tests {
             fs::read_to_string(&kit.spec.layout().config_file).unwrap(),
             plan::fingerprint(&kit.spec, "30000/1001", filter)
         );
+    }
+
+    fn extract_filters(kit: &Kit) -> Vec<String> {
+        kit.calls_of("ffmpeg")
+            .iter()
+            .filter(|a| a.get(1).map(String::as_str) == Some("-ss"))
+            .map(|a| {
+                let i = a.iter().position(|x| x == "-vf").expect("a -vf argument");
+                a[i + 1].clone()
+            })
+            .collect()
+    }
+
+    const LIFT_35_40: plan::LiftRange = plan::LiftRange {
+        start: 35.0,
+        end: 40.0,
+        gain: 4.0,
+    };
+
+    #[test]
+    fn a_shadow_lift_range_reaches_only_the_segment_it_touches_and_the_fingerprint() {
+        let mut kit = kit("up-lift");
+        kit.spec.lift = vec![LIFT_35_40];
+        assert_eq!(run(&kit).unwrap(), Outcome::Done);
+        let filters = extract_filters(&kit);
+        assert_eq!(filters.len(), 3);
+        assert!(!filters[0].contains("clip("), "{}", filters[0]);
+        assert!(
+            filters[1].contains(
+                "lutyuv=y='clip((val-20)*4+16,16,235)':enable='gte(t,35.000)*lt(t,40.000)'"
+            ),
+            "{}",
+            filters[1]
+        );
+        assert!(!filters[2].contains("clip("), "{}", filters[2]);
+        let config = fs::read_to_string(kit.spec.layout().config_file).unwrap();
+        assert!(config.ends_with("\nLIFT=35.000-40.000@4"), "{config}");
+    }
+
+    #[test]
+    fn adding_a_range_when_resuming_redoes_only_the_segment_it_touches() {
+        let mut kit = kit("up-lift-resume");
+        assert_eq!(run(&kit).unwrap(), Outcome::Done);
+        assert_eq!(extract_filters(&kit).len(), 3);
+        let l = kit.spec.layout();
+        let before = fs::metadata(l.segment_path(0)).unwrap().modified().unwrap();
+
+        kit.spec.lift = vec![LIFT_35_40];
+        assert_eq!(run(&kit).unwrap(), Outcome::Done);
+        let filters = extract_filters(&kit);
+        assert_eq!(filters.len(), 4, "only segment 1 is extracted again");
+        assert!(filters[3].contains("clip((val-20)*4+16"), "{}", filters[3]);
+        assert_eq!(
+            fs::metadata(l.segment_path(0)).unwrap().modified().unwrap(),
+            before,
+            "an untouched segment is not rewritten"
+        );
+        assert_eq!(
+            fs::read_to_string(&l.config_file).unwrap(),
+            plan::fingerprint(&kit.spec, "30000/1001", "hqdn3d=3:2:4:3")
+        );
+
+        // Taking the range away again redoes the same segment.
+        kit.spec.lift.clear();
+        assert_eq!(run(&kit).unwrap(), Outcome::Done);
+        let filters = extract_filters(&kit);
+        assert_eq!(filters.len(), 5);
+        assert!(!filters[4].contains("clip("), "{}", filters[4]);
+    }
+
+    #[test]
+    fn changing_a_range_and_something_else_is_still_refused() {
+        let mut kit = kit("up-lift-mixed");
+        run(&kit).unwrap();
+        kit.spec.lift = vec![LIFT_35_40];
+        kit.spec.crf = 18;
+        let err = run(&kit).unwrap_err().to_string();
+        assert!(err.contains("differs from the configuration"), "{err}");
+        assert!(
+            kit.spec.layout().segment_path(1).is_file(),
+            "nothing was deleted"
+        );
+    }
+
+    #[test]
+    fn a_range_past_the_end_of_the_file_stops_the_job_before_any_work() {
+        let mut kit = kit("up-lift-bad");
+        kit.spec.lift = vec![plan::LiftRange::new(60.0, 90.0, 4.0)];
+        let err = run(&kit).unwrap_err().to_string();
+        assert!(err.contains("invalid shadow lift range"), "{err}");
+        assert!(extract_filters(&kit).is_empty());
     }
 
     #[test]

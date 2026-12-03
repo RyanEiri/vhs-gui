@@ -107,6 +107,9 @@ finishes it. Last updated 2026-12-02.
 
 ## Open
 
+- [ ] Shadow Lift for typed time ranges (branch `feat/shadow-lift-ranges`): built for the Philadelphia
+      graffiti shot (about 4:55.6 to 4:58.4). Real ffmpeg accepts the filter and changes only the range;
+      still to check: a real upscale of that segment, and the typed-error display in the panel.
 - [ ] Soft knee Luma Crush (PR #38): dark scenes looked good on Rocky IV (x2plus, Soft knee, Low brightness,
       2026-12-01). Still to check: pans for the luma shimmer seen on Philadelphia (x2plus, Medium crush, +0.05;
       Blackmail with Small crush and +0.02 did not show it). Whether the hard cut at luma 50 causes it is unproven.

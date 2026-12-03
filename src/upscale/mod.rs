@@ -4,10 +4,13 @@
 //! * [`plan`]: pure functions: segment math, output size, filter chains, the resume fingerprint and
 //!   the exact command arguments. Everything the golden tests compare with the scripts.
 //! * [`engine`]: the segment loop, checks, validation, concat, mux and sync fix.
+//! * [`lift`]: shadow lift for typed time ranges (a stretch of the darkest luma for chosen
+//!   stretches of the film).
 //! * [`worker`]: the detached `vhs-gui upscale-worker` process that runs the engine, so a job
 //!   outlives the GUI exactly as the scripts' jobs did.
 
 pub mod engine;
+pub mod lift;
 pub mod plan;
 pub mod worker;
 

@@ -168,6 +168,15 @@ DISPLAY=:0 ./target/debug/vhs-gui
   files are reported and left uncropped. The crop goes in front of the upscale pre-filter chain
   (`JobSpec.crop`, native engine only) and before the Viewer Encode scale. Results are kept in memory,
   per file.
+- **`src/upscale/lift.rs`** + **`src/panels/lift.rs`** — Shadow Lift for typed time ranges (Shadow Lift…
+  button). `lift.rs` is pure: `parse_time` (`4:57`, `1:02:03`; never Kdenlive's `seconds:frames`),
+  `validate`, the ffmpeg `enable` expressions, the `LIFT=` fingerprint line and `affected_segments`.
+  `plan::segment_filter` gives a segment no range touches the job's filter unchanged; in a touched segment the
+  crush and brightness get `enable='not(range)'` and a `lutyuv` stretch from luma 20 runs inside it (`t` is
+  the source timestamp, as extraction uses `-copyts`). `Engine::check_fingerprint` accepts a change that only
+  touches `LIFT=` and deletes just the affected segments; `changed_settings` skips `LIFT`. Ranges live in
+  `JobSpec.lift` (`#[serde(default)]`) and per file in the settings (`AppSettings.shadow_lift`), so a resume
+  starts with the same set.
 - **`src/viewer_encode.rs`** — native port of `vhs_viewer_encode.sh` (Viewer Encode button). `plan` picks
   the SD/VHS or HD preset from the source height (`Plan::with_crop` adds a letterbox crop; `sd_cfr` keeps a 24 fps film master at 24 and a 25 fps source at 25, other SD rates are 30000/1001), `ffmpeg_args` builds the argument list as a pure
   function, `launch` returns `Started(job, output)` or `Exists(path)` (an existing viewer copy is never

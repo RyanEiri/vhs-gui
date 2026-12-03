@@ -37,6 +37,7 @@ enum Inline {
     Rename(PathBuf, String),
     AudioCleanup(PathBuf, crate::audio_cleanup::Params),
     Letterbox(PathBuf),
+    Lift(PathBuf),
     /// Earlier work for this file was made with other settings: discard it, or keep the settings.
     Discard(Box<DiscardAsk>),
 }
@@ -59,7 +60,8 @@ impl Inline {
             Inline::Trash(p)
             | Inline::Rename(p, _)
             | Inline::AudioCleanup(p, _)
-            | Inline::Letterbox(p) => Some(p),
+            | Inline::Letterbox(p)
+            | Inline::Lift(p) => Some(p),
             Inline::Discard(ask) => Some(&ask.input),
         }
     }
@@ -80,6 +82,8 @@ pub struct UpscalePanel {
     quiet_spot_scan: Option<(PathBuf, crate::audio_cleanup::QuietSpotScan)>,
     /// Letterbox detection results, applied by the Upscale and Viewer Encode buttons.
     letterbox: super::letterbox::Letterbox,
+    /// Shadow lift ranges per file; saved with the settings by the app.
+    pub lift: super::lift::ShadowLift,
     /// An upscale was started or reattached to since the app last looked.
     upscale_started: bool,
     /// A "Set up VapourSynth" job just ended (successfully or not); the app rechecks the tools.
@@ -104,6 +108,7 @@ impl UpscalePanel {
             inline: Inline::None,
             quiet_spot_scan: None,
             letterbox: Default::default(),
+            lift: Default::default(),
             vs_setup_finished: false,
             finished: None,
             upscale_started: false,
@@ -1104,6 +1109,13 @@ impl UpscalePanel {
             self.settings
                 .to_job_spec(variant, &input, &output, &cfg.upscale_work_root());
         spec.crop = crop;
+        match self.lift.ranges_for(&input) {
+            Ok(ranges) => spec.lift = ranges,
+            Err(e) => {
+                *status = e;
+                return;
+            }
+        }
         if let Some((changed, segments)) = Self::conflicting_work(&input, cfg, &spec) {
             *status = "Settings changed since this file was last upscaled".into();
             self.inline = Inline::Discard(Box::new(DiscardAsk {
@@ -1125,6 +1137,9 @@ impl UpscalePanel {
                 *status = format!("Started: {}", job.label);
                 if let Some(c) = crop {
                     *status = format!("{status} (cropped to {}x{})", c.w, c.h);
+                }
+                if !spec.lift.is_empty() {
+                    *status = format!("{status} (shadow lift: {} range(s))", spec.lift.len());
                 }
                 self.last_preview_at = None;
                 self.last_preview_frames = 0;
@@ -1212,6 +1227,26 @@ impl UpscalePanel {
             }
         }
 
+        // Shadow lift ranges for this file: one line that reopens the panel.
+        if let Ok(ranges) = self.lift.ranges_for(&entry.path)
+            && !ranges.is_empty()
+        {
+            let line = egui::RichText::new(format!(
+                "{} shadow lift on {} range(s)",
+                icons::TIME,
+                ranges.len()
+            ))
+            .monospace()
+            .size(11.0)
+            .color(theme::color::ACCENT);
+            if ui
+                .add(egui::Label::new(line).sense(egui::Sense::click()))
+                .clicked()
+            {
+                self.inline = Inline::Lift(entry.path.clone());
+            }
+        }
+
         if let Some(id) = picked {
             self.run_action(id, entry, cfg, status);
         }
@@ -1260,6 +1295,9 @@ impl UpscalePanel {
                 self.letterbox.start_if_needed(&path);
                 self.inline = Inline::Letterbox(path);
             }
+            A::ShadowLift => {
+                self.inline = Inline::Lift(path);
+            }
             A::AudioCleanup => {
                 self.inline = Inline::AudioCleanup(path, crate::audio_cleanup::Params::default());
             }
@@ -1302,6 +1340,10 @@ impl UpscalePanel {
             Inline::Discard(ask) => self.discard_panel(ui, ask, cfg, status),
             Inline::Letterbox(path) => {
                 let done = self.letterbox.show_panel(ui, ctx, path, status);
+                !done
+            }
+            Inline::Lift(path) => {
+                let done = self.lift.show_panel(ui, path);
                 !done
             }
         };
@@ -1710,6 +1752,8 @@ fn changed_settings(saved: &str, current: &str) -> Vec<String> {
             "UPSCALE_BACKEND" => "backend",
             "PRESET" => "x264 preset",
             "SCRIPT" => "film, B&W or anime",
+            // Changed ranges only redo the segments they touch; the engine does that itself.
+            "LIFT" => continue,
             "MODELS_DIR" | "INPUT_BASENAME" | "FPS" => continue,
             _ => "pre-filter, crop or brightness",
         };
@@ -1940,6 +1984,15 @@ mod changed_settings_tests {
             changed_settings(SAVED, &now),
             ["pre-filter, crop or brightness"]
         );
+    }
+
+    #[test]
+    fn shadow_lift_ranges_never_ask_to_discard_earlier_work() {
+        // The engine redoes only the segments a changed range touches.
+        let now = format!("{SAVED}\nLIFT=296.000-299.000@4");
+        assert!(changed_settings(SAVED, &now).is_empty());
+        let other = now.replace("CRF=21", "CRF=18");
+        assert_eq!(changed_settings(SAVED, &other), ["CRF"]);
     }
 
     #[test]
