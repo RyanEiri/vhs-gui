@@ -326,12 +326,15 @@ impl<'a> Engine<'a> {
             && !self.spec.allow_mixed
             && old != payload
             && plan::without_lift(&old) == plan::without_lift(&payload)
+            && let Some(old_ranges) = plan::lift::from_fingerprint(&old)
         {
             // Only the shadow lift ranges changed: redo the segments they touch and keep the rest.
+            // (A damaged LIFT line is not read as fewer ranges; it falls through to the refusal.)
             let stale = plan::lift::affected_segments(
-                &plan::lift::from_fingerprint(&old),
+                &old_ranges,
                 &self.spec.lift,
                 self.spec.segment_secs,
+                ctx.origin,
             );
             let mut redone = 0;
             for i in stale {
@@ -850,6 +853,20 @@ mod tests {
             kit.spec.layout().segment_path(1).is_file(),
             "nothing was deleted"
         );
+    }
+
+    #[test]
+    fn a_damaged_lift_line_is_refused_instead_of_read_as_fewer_ranges() {
+        let mut kit = kit("up-lift-damaged");
+        kit.spec.lift = vec![LIFT_35_40];
+        run(&kit).unwrap();
+        let l = kit.spec.layout();
+        let config = fs::read_to_string(&l.config_file).unwrap();
+        fs::write(&l.config_file, config.replace("@4", "@")).unwrap();
+        kit.spec.lift.clear();
+        let err = run(&kit).unwrap_err().to_string();
+        assert!(err.contains("differs from the configuration"), "{err}");
+        assert!(l.segment_path(1).is_file(), "nothing was deleted");
     }
 
     #[test]

@@ -1227,18 +1227,24 @@ impl UpscalePanel {
             }
         }
 
-        // Shadow lift ranges for this file: one line that reopens the panel.
-        if let Ok(ranges) = self.lift.ranges_for(&entry.path)
-            && !ranges.is_empty()
-        {
-            let line = egui::RichText::new(format!(
-                "{} shadow lift on {} range(s)",
-                icons::TIME,
-                ranges.len()
-            ))
-            .monospace()
-            .size(11.0)
-            .color(theme::color::ACCENT);
+        // Shadow lift ranges for this file: one line that reopens the panel. A row that cannot be
+        // read shows in the warning colour, so a half-typed range is not mistaken for no lift.
+        let lift_line = match self.lift.ranges_for(&entry.path) {
+            Ok(ranges) if ranges.is_empty() => None,
+            Ok(ranges) => Some((
+                format!("{} shadow lift on {} range(s)", icons::TIME, ranges.len()),
+                theme::color::ACCENT,
+            )),
+            Err(_) => Some((
+                format!("{} shadow lift: fix the rows", icons::WARNING),
+                theme::color::WARNING,
+            )),
+        };
+        if let Some((text, color)) = lift_line {
+            let line = egui::RichText::new(text)
+                .monospace()
+                .size(11.0)
+                .color(color);
             if ui
                 .add(egui::Label::new(line).sense(egui::Sense::click()))
                 .clicked()

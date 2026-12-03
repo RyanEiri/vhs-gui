@@ -147,11 +147,16 @@ pub fn lift_filter(range: &LiftRange, origin: f64) -> String {
     )
 }
 
+/// Slack for a range that ends on a segment boundary; more than the boundary shift, less than a frame.
+const EDGE: f64 = 0.001;
+
 /// The ranges that touch the segment `[lo, hi)` (source timestamps), in order.
 pub fn overlapping(ranges: &[LiftRange], origin: f64, lo: f64, hi: f64) -> Vec<LiftRange> {
     ranges
         .iter()
-        .filter(|r| origin + r.start < hi && origin + r.end > lo)
+        // A segment's `lo` sits a hair before its nominal boundary (`plan::BOUNDARY_SHIFT`), so a
+        // range that ends on the boundary must not count as touching the next segment.
+        .filter(|r| origin + r.start < hi && origin + r.end > lo + EDGE)
         .copied()
         .collect()
 }
@@ -172,13 +177,14 @@ pub fn fingerprint_line(ranges: &[LiftRange]) -> Option<String> {
     Some(format!("LIFT={}", keys.join(";")))
 }
 
-/// The ranges recorded in a saved `run_config.txt`.
-pub fn from_fingerprint(config: &str) -> Vec<LiftRange> {
+/// The ranges recorded in a saved `run_config.txt`: none without a `LIFT=` line, and `None` when
+/// the line is damaged, so the caller refuses to guess which segments it covered.
+pub fn from_fingerprint(config: &str) -> Option<Vec<LiftRange>> {
     let Some(list) = config.lines().find_map(|l| l.strip_prefix("LIFT=")) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     list.split(';')
-        .filter_map(|item| {
+        .map(|item| {
             let (span, gain) = item.split_once('@')?;
             let (start, end) = span.split_once('-')?;
             Some(LiftRange::new(
@@ -190,10 +196,15 @@ pub fn from_fingerprint(config: &str) -> Vec<LiftRange> {
         .collect()
 }
 
-/// Segments whose frames differ between two sets of ranges: those touched by a range that is in
-/// one set but not the other. Slightly generous at the edges (a segment it names but no range
-/// touches renders identically anyway).
-pub fn affected_segments(old: &[LiftRange], new: &[LiftRange], segment_secs: u32) -> Vec<u64> {
+/// Segments whose frames differ between two sets of ranges: those touched, by the same test the
+/// filter uses (`overlapping` against each segment's real window), by a range that is in one set
+/// but not the other.
+pub fn affected_segments(
+    old: &[LiftRange],
+    new: &[LiftRange],
+    segment_secs: u32,
+    origin: f64,
+) -> Vec<u64> {
     let (old_keys, new_keys): (Vec<String>, Vec<String>) =
         (old.iter().map(key).collect(), new.iter().map(key).collect());
     let len = f64::from(segment_secs.max(1));
@@ -203,10 +214,15 @@ pub fn affected_segments(old: &[LiftRange], new: &[LiftRange], segment_secs: u32
         .filter(|r| !new_keys.contains(&key(r)))
         .chain(new.iter().filter(|r| !old_keys.contains(&key(r))));
     for r in changed {
-        let first = (r.start / len).floor().max(0.0) as u64;
-        // A range that ends exactly on a boundary stops short of the next segment.
-        let last = ((r.end - 1e-3) / len).floor().max(0.0) as u64;
-        out.extend(first..=last.max(first));
+        // The segments around the range's own, then the real test on each one's window.
+        let first = ((r.start / len).floor().max(0.0) as u64).saturating_sub(1);
+        let last = (r.end / len).floor().max(0.0) as u64 + 1;
+        for i in first..=last {
+            let w = super::plan::segment_window(i, segment_secs, origin, 0.0);
+            if !overlapping(&[*r], origin, w.lo, w.hi).is_empty() {
+                out.push(i);
+            }
+        }
     }
     out.sort_unstable();
     out.dedup();
@@ -317,32 +333,52 @@ mod tests {
         let line = fingerprint_line(&rs).unwrap();
         assert_eq!(line, "LIFT=296.000-299.000@4;400.000-401.500@5");
         let config = format!("SCRIPT=vhs_upscale.sh\nCRF=21\n{line}\nPRESET=veryfast");
-        assert_eq!(from_fingerprint(&config), rs.to_vec());
-        assert!(from_fingerprint("SCRIPT=vhs_upscale.sh\nCRF=21").is_empty());
+        assert_eq!(from_fingerprint(&config), Some(rs.to_vec()));
+        assert_eq!(
+            from_fingerprint("SCRIPT=vhs_upscale.sh\nCRF=21"),
+            Some(vec![])
+        );
+        // A damaged line is not read as fewer ranges.
+        for bad in [
+            "LIFT=296.000-299.000@",
+            "LIFT=296.000@4",
+            "LIFT=a-b@4",
+            "LIFT=296.000-299.000@4;",
+        ] {
+            assert_eq!(from_fingerprint(bad), None, "{bad}");
+        }
     }
 
     #[test]
     fn a_changed_range_invalidates_only_the_segments_it_touches() {
         // Added: only segment 9 (270..300).
-        assert_eq!(affected_segments(&[], &[R], 30), vec![9]);
+        assert_eq!(affected_segments(&[], &[R], 30, 0.0), vec![9]);
         // Removed: the same.
-        assert_eq!(affected_segments(&[R], &[], 30), vec![9]);
+        assert_eq!(affected_segments(&[R], &[], 30, 0.0), vec![9]);
         // Unchanged: nothing.
-        assert!(affected_segments(&[R], &[R], 30).is_empty());
+        assert!(affected_segments(&[R], &[R], 30, 0.0).is_empty());
         // A range spanning a boundary affects both sides.
         let span = LiftRange::new(295.0, 305.0, 4.0);
-        assert_eq!(affected_segments(&[], &[span], 30), vec![9, 10]);
+        assert_eq!(affected_segments(&[], &[span], 30, 0.0), vec![9, 10]);
         // A range ending exactly on a boundary does not reach the next segment.
         let exact = LiftRange::new(280.0, 300.0, 4.0);
-        assert_eq!(affected_segments(&[], &[exact], 30), vec![9]);
+        assert_eq!(affected_segments(&[], &[exact], 30, 0.0), vec![9]);
         // A changed gain re-renders; the other, unchanged range is left alone.
         let other = LiftRange::new(400.0, 401.0, 4.0);
         let stronger = LiftRange::new(296.0, 299.0, 5.0);
         assert_eq!(
-            affected_segments(&[R, other], &[stronger, other], 30),
+            affected_segments(&[R, other], &[stronger, other], 30, 0.0),
             vec![9]
         );
         // Other segment lengths.
-        assert_eq!(affected_segments(&[], &[R], 60), vec![4]);
+        assert_eq!(affected_segments(&[], &[R], 60, 0.0), vec![4]);
+        // The same segments the filter treats as touched, for a source that starts at 0.021 s:
+        // a range starting just after a boundary is in the next segment, not the previous one.
+        let late = LiftRange::new(299.9996, 301.0, 4.0);
+        assert_eq!(affected_segments(&[], &[late], 30, 0.021), vec![10]);
+        assert_eq!(affected_segments(&[], &[late], 30, 0.0), vec![10]);
+        // Starting a hair earlier it is still inside segment 9's window, so both are redone.
+        let early = LiftRange::new(299.999, 301.0, 4.0);
+        assert_eq!(affected_segments(&[], &[early], 30, 0.021), vec![9, 10]);
     }
 }

@@ -154,7 +154,8 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
   and a strength (default x4). Inside a range the upscale stretches the dark luma from level 20 up instead of
   applying the crush and brightness; everything else is unchanged. The ranges are saved per file, and
   adding, removing or changing one while resuming re-renders only the 30 s segments it touches, without the
-  "discard earlier work?" prompt. A range with a typo stops the job from starting.
+  "discard earlier work?" prompt. A range that can't be read, or that overlaps another, stops the job from
+  starting; one past the end of the file fails the job as it starts, with the reason in the log.
 - **Upscale jobs** — dual progress bars (total segments / completed; upscaled frames
   / extracted frames for the active segment). Pause (SIGSTOP), Resume (SIGCONT),
   Stop after Segment (clean SIGINT at the next segment boundary), Cancel (immediate

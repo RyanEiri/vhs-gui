@@ -45,7 +45,9 @@ impl Row {
             |what: &str, text: &str| lift::parse_time(text).map_err(|e| format!("{what}: {e}"));
         let range = parse("start", &self.start).and_then(|start| {
             let end = parse("end", &self.end)?;
-            let r = LiftRange::new(start, end, self.gain);
+            // One decimal, like the control shows: a drag must not leave 4.000000000000001, which
+            // would count as a changed range.
+            let r = LiftRange::new(start, end, (self.gain * 10.0).round() / 10.0);
             lift::validate(&[r], f64::INFINITY)?;
             Ok(r)
         });
@@ -229,6 +231,17 @@ mod tests {
             ]
         );
         assert!(l.ranges_for(Path::new("/other.mkv")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_dragged_strength_is_rounded_to_one_decimal() {
+        let l = with("/a.mkv", vec![row("4:56", "4:59", 4.000_000_000_000_001)]);
+        assert_eq!(
+            l.ranges_for(Path::new("/a.mkv")).unwrap(),
+            vec![LiftRange::new(296.0, 299.0, 4.0)]
+        );
+        let l = with("/a.mkv", vec![row("4:56", "4:59", 4.299_999_999_999_999)]);
+        assert_eq!(l.ranges_for(Path::new("/a.mkv")).unwrap()[0].gain, 4.3);
     }
 
     #[test]
