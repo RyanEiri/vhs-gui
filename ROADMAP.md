@@ -2,7 +2,7 @@
 
 Goal: one executable that needs no vhs-cli checkout and no bash scripts, shipped as a portable
 package. Work is done in phases, one branch and PR per phase. Tick a box in the same PR that
-finishes it. Last updated 2026-12-03.
+finishes it. Last updated 2026-12-04.
 
 ## What "self-contained" means here
 
@@ -106,9 +106,11 @@ finishes it. Last updated 2026-12-03.
       live upscale with the 26.04 package.
 - [x] **Soft knee Luma Crush, 0.6.0** (2026-12-03, PR #38). A curved toe below luma 50 that keeps shadow
       detail instead of cutting to 0 (the GUI's own preset). Dark scenes looked good on Rocky IV (x2plus, Soft
-      knee, Low brightness). Philadelphia: a plain pass (no crush, no brightness) looked slightly better on
-      the shimmer pan, and measurements show Soft knee only hides the shimmer by lowering dark contrast, so
-      it stays opt-in, not the Film default. A per-range shadow lift (typed start and end times, PR #41)
+      knee, Low brightness). On the Philadelphia recapture a plain pass (no crush, no brightness) made
+      `realesrgan-x2plus` invent blocky patches on a dark, soft face (a framed magazine cover, film
+      11:15-11:17); Soft knee, with or without brightness 0.02, was clean over the whole stretch, so for dark
+      tapes it is better than None. Not the Film default yet: it needs more tapes. It only hides the pan
+      shimmer (below) by lowering dark contrast. A per-range shadow lift (typed start and end times, PR #41)
       recovered a dark shot's detail but popped at the range start and was dropped as not reusable.
 
 ## Open
@@ -120,10 +122,14 @@ finishes it. Last updated 2026-12-03.
       ROCm venv in a scratch location, a fresh VapourSynth install on 26.04 (vsrepo cannot run there:
       it needs a Python that imports `vapoursynth`, and R55 is a 3.12 build).
 - [ ] Monitor and capture cases not recorded as tried: timed stop that resumes the monitor, cancel.
-- [ ] Possible later: a temporal edge-stability check for upscale shimmer (not designed).
-- [ ] Possible later: chroma halo detection. Halos come from the tape, so they appear in the source, not
-      from upscale settings. Four example frames from Rocky IV are saved outside the repo with lossless source
-      clips; a first attempt was dropped. Nothing is designed or built.
+- [ ] Pan shimmer (luma, in the source; Philadelphia 9:15-9:21). Measured: the upscale adds none, a stronger
+      `hqdn3d` does not reduce it, Soft knee only hides it. Next idea: a motion-compensated denoise (mvtools
+      `MDegrain`) before the upscale, tried first on the saved samples. Not designed.
+- [ ] Chroma halo. Rocky IV (old OBS capture) shows several. The first one from a current capture
+      (Philadelphia, 11:15) is a thin one-frame bright line in the luma above a moving shoulder, not a smooth
+      colour smear; a per-frame thin-line detector cannot tell it from noise (contrast 16 against noise 5-8).
+      Sample frames are saved outside the repo. Decision pending: keep logging by eye, or build a
+      curvature-aware, temporal detector. Nothing is built; the first attempt (commit `c1e0ca5`) was dropped.
 
 ## Phase 6: packaging (done; only the AppImage is open)
 
