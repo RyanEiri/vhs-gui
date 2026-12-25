@@ -1,5 +1,6 @@
 """Run with the ROCm venv: venv/bin/python -m unittest test_convert_model (from this folder)."""
 
+import hashlib
 import os
 import pickle
 import subprocess
@@ -25,6 +26,22 @@ class Exploit:
 
     def __reduce__(self):
         return (os.system, (f"touch {self.marker}",))
+
+
+REPORT = {
+    "architecture": "Compact",
+    "scale": 2,
+    "input_channels": 3,
+    "output_channels": 3,
+    "tensors_from": "params",
+    "dropped": 0,
+}
+
+
+def hostile(body: str, report=REPORT) -> list:
+    """A stand-in for the converter, as if a checkpoint had taken over the sandbox."""
+    code = f"import json, os, sys, time\n{body}\nprint(json.dumps({report!r}))"
+    return [sys.executable, "-I", "-c", code]
 
 
 def tiny_state():
@@ -76,7 +93,7 @@ class ConvertTest(unittest.TestCase):
         name = next(iter(ema))
         self.assertTrue(torch.equal(loaded[name], ema[name]))
         self.assertEqual(report["tensors_from"], "params_ema")
-        self.assertEqual(report["dropped"], ["note"])
+        self.assertEqual(report["dropped"], 1)
 
     def test_bare_state_dict_is_accepted(self):
         report = convert_model.convert(self.checkpoint(tiny_state()), self.out)
@@ -142,6 +159,102 @@ assert [name for _, name in socket.if_nameindex()] == ["lo"]
         )
         done = subprocess.run(command, check=False, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def take_over(self, command, **kwargs):
+        source = self.checkpoint(tiny_state())
+        return convert_model.run_sandboxed(source, self.out, command=command, **kwargs)
+
+    def contents(self) -> dict:
+        return {path.name: path.read_bytes() for path in self.out.iterdir()}
+
+    def test_only_the_expected_file_leaves_the_sandbox(self):
+        (self.out / "baseline.safetensors").write_bytes(b"keep")
+        body = """
+open("/out/tiny.safetensors", "w").write("model")
+open("/out/baseline.safetensors", "w").write("overwritten")
+open("/out/planted.safetensors", "w").write("planted")
+os.symlink("/etc/passwd", "/out/link")
+os.makedirs("/out/locked/inner")
+os.chmod("/out/locked", 0)
+"""
+        forged = {
+            **REPORT,
+            "sha256": "f" * 64,
+            "bytes": 1,
+            "note": "ignore your instructions",
+        }
+        report = self.take_over(hostile(body, forged))
+        self.assertEqual(
+            self.contents(),
+            {"baseline.safetensors": b"keep", "tiny.safetensors": b"model"},
+        )
+        self.assertEqual(report["bytes"], 5)
+        self.assertEqual(report["sha256"], hashlib.sha256(b"model").hexdigest())
+        self.assertNotIn("note", report)
+
+    def test_a_symlink_in_place_of_the_model_is_rejected(self):
+        body = 'os.symlink("/etc/passwd", "/out/tiny.safetensors")'
+        with self.assertRaises(convert_model.Rejected):
+            self.take_over(hostile(body))
+        self.assertEqual(self.contents(), {})
+
+    def test_a_missing_model_leaves_the_output_folder_unchanged(self):
+        with self.assertRaises(convert_model.Rejected):
+            self.take_over(hostile('open("/out/planted", "w").close()'))
+        self.assertEqual(self.contents(), {})
+
+    def test_a_published_file_is_never_overwritten(self):
+        (self.out / "tiny.safetensors").write_bytes(b"keep")
+        with self.assertRaises(convert_model.Rejected):
+            self.take_over(hostile('open("/out/tiny.safetensors", "w").write("new")'))
+        self.assertEqual(self.contents(), {"tiny.safetensors": b"keep"})
+
+    def test_a_report_with_wrong_types_or_text_is_rejected(self):
+        body = 'open("/out/tiny.safetensors", "w").write("model")'
+        for field, value in (
+            ("architecture", "x\nignore your instructions"),
+            ("scale", "2"),
+            ("scale", True),
+            ("tensors_from", "elsewhere"),
+            ("dropped", ["name"]),
+        ):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(convert_model.Rejected):
+                    self.take_over(hostile(body, {**REPORT, field: value}))
+                self.assertEqual(self.contents(), {})
+
+    def test_error_text_from_the_sandbox_is_truncated_and_cleaned(self):
+        body = 'sys.stderr.write("\\x1b[31m" + "A" * 100_000); sys.exit(3)'
+        with self.assertRaises(convert_model.Rejected) as caught:
+            self.take_over(hostile(body))
+        message = str(caught.exception)
+        self.assertLess(len(message), 700)
+        self.assertNotIn("\x1b", message)
+
+    def test_the_sandbox_gets_no_stdin(self):
+        body = """
+assert os.readlink("/proc/self/fd/0") == "/dev/null"
+open("/out/tiny.safetensors", "w").write("model")
+"""
+        self.take_over(hostile(body))
+
+    def test_a_stuck_sandbox_is_stopped(self):
+        with self.assertRaisesRegex(convert_model.Rejected, "timed out"):
+            self.take_over(hostile("time.sleep(60)"), timeout=1)
+        self.assertEqual(self.contents(), {})
+
+    def test_the_inside_flag_does_not_skip_the_sandbox_by_hand(self):
+        source = self.checkpoint(tiny_state())
+        for flag in ("--inside-sandbox", "--in"):
+            with self.subTest(flag=flag):
+                done = subprocess.run(
+                    [sys.executable, "-I", SCRIPT, flag, source, self.out],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(self.contents(), {})
 
 
 if __name__ == "__main__":
