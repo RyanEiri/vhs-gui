@@ -11,3 +11,6 @@
 spandrel>=0.4.0
 pillow>=10.0.0
 numpy>=1.24.0
+
+# convert_model.py (pulled in by spandrel, imported directly there):
+safetensors>=0.4.0
