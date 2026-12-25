@@ -165,6 +165,7 @@ def publish(staged: Path, target: Path) -> dict:
 
 def remove_staging(staging: Path) -> None:
     """The sandbox may have left unreadable folders; open them up, then delete everything."""
+    os.chmod(staging, 0o700)
     for folder, subfolders, _ in os.walk(staging):
         for name in subfolders:
             path = os.path.join(folder, name)

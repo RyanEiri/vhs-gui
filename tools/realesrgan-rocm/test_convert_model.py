@@ -203,6 +203,11 @@ os.chmod("/out/locked", 0)
             self.take_over(hostile('open("/out/planted", "w").close()'))
         self.assertEqual(self.contents(), {})
 
+    def test_staging_is_removed_even_if_the_sandbox_locks_it(self):
+        with self.assertRaises(convert_model.Rejected):
+            self.take_over(hostile('open("/out/x", "w").close(); os.chmod("/out", 0)'))
+        self.assertEqual(self.contents(), {})
+
     def test_a_published_file_is_never_overwritten(self):
         (self.out / "tiny.safetensors").write_bytes(b"keep")
         with self.assertRaises(convert_model.Rejected):
