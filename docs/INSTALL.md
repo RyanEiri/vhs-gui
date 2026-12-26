@@ -208,6 +208,14 @@ Use `BATCH_SIZE=2` for the x4plus models on a 16 GB card.
 
 Check: `~/bin/realesrgan-rocm -h` prints the usage.
 
+A `.pth` file is a pickle and can run code when loaded. To vet a downloaded one, convert it to
+safetensors first; `convert_model.py` loads it inside a `bwrap` sandbox (install `bubblewrap`)
+with no network and no home folder, and rejects anything that is not a plain single-image model:
+
+```bash
+~/opt/realesrgan-rocm/venv/bin/python -I tools/realesrgan-rocm/convert_model.py model.pth outdir/
+```
+
 ## 5. Model weights
 
 Weights are not in this repository. The official and community VHS-tuned models are attached to
