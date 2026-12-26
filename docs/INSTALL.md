@@ -205,6 +205,8 @@ page. The first run after a rebuild spends a couple of minutes compiling HIP ker
 sets `HSA_OVERRIDE_GFX_VERSION=11.0.0` because the RX 7800 XT (gfx1101) is not in the prebuilt
 wheel's target list; export your own value to override it, and expect to need one for other GPUs.
 Use `BATCH_SIZE=2` for the x4plus models on a 16 GB card.
+The driver reads and writes frames on their own threads while the model runs, using the load and
+save counts of `-j` (default `3:3:3`); without that the GPU waits on JPEG work.
 
 Check: `~/bin/realesrgan-rocm -h` prints the usage.
 
