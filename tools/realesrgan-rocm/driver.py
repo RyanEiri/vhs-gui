@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Drop-in ROCm/PyTorch backend for realesrgan-ncnn-vulkan.
-Accepts the same CLI flags; resolves model name to a .pth checkpoint via MODEL_MAP.
+Accepts the same CLI flags; resolves model name to a checkpoint via MODEL_MAP.
 
 Batching: set BATCH_SIZE env var (default 8) to process N frames per GPU call.
 At 720x480 VHS source in fp16, BATCH_SIZE=16-32 keeps the GPU well-fed without
@@ -24,6 +24,9 @@ MODEL_MAP = {
     "2x_VHS-Film":                "2x_VHS-upscale-and-denoise_Film_477000_G.pth",
     "ToonVHS-1x":                 "ToonVHS-1x-300000_G.pth",
     "VHS-Sharpen-1x":             "VHS-Sharpen-1x_46000_G.pth",
+    "2x_LiveActionV1":            "2xLiveActionV1_SPAN_490000.safetensors",
+    "realesr-general-x4v3":       "realesr-general-x4v3.safetensors",
+    "realesr-animevideov3-x4":    "realesr-animevideov3.safetensors",
 }
 
 JPEG_QUALITY = 95
@@ -61,9 +64,7 @@ def load_model(model_name: str, device: torch.device) -> ImageModelDescriptor:
     if not ckpt_path.exists():
         print(
             f"error: checkpoint not found: {ckpt_path}\n"
-            f"  Download it with:\n"
-            f"    wget -P {ckpt_path.parent} "
-            f"https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/{MODEL_MAP[model_name]}",
+            f"  See docs/INSTALL.md (Model weights) for where to get it.",
             file=sys.stderr,
         )
         sys.exit(2)
