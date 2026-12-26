@@ -108,6 +108,18 @@ crop is refused like any other changed setting. The output size comes from the c
 the source's pixel shape (`plan::output_size` with a crop: 720x276 from a 4:3 720x480 frame at 2x is
 1280x552). The script engine has no crop, so the GUI refuses a cropped job on it.
 
+### The fast model
+`realesr-animevideov3-x4` (`plan::FAST_MODEL`) upscales quickly enough that loading it and encoding the
+segment cost about as much as upscaling, so it differs in two ways:
+- Segments are always 60 s (`plan::fixed_segment_secs`; the slider is replaced by a note), which pays
+  the model load half as often. A work directory that already has segments keeps its own length
+  (`engine::keep_segment_length`), so an older 30 s job resumes.
+- A segment is encoded on a second thread while the next is extracted and upscaled. Its upscaled frames
+  are renamed to `frames_enc/`; at most one encode is in flight.
+
+The output is the same either way. "Stop after segment" still ends with a finished segment saved, but
+the GUI sends SIGINT when that segment lands, so the work already done on the next one is thrown away.
+
 ### Which frames a segment takes
 A segment takes the source frames whose timestamp lies in `[lo, hi)` (`plan::segment_window`,
 `-copyts` + a `select` filter + `-fps_mode passthrough`), with `lo`/`hi` being multiples of the segment

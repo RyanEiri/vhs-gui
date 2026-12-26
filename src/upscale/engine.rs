@@ -6,6 +6,9 @@
 //! stubs. Child processes inherit the worker's process group and stdio, so a group signal reaches
 //! them and their output lands in the job log, as with the scripts.
 //!
+//! For [`plan::FAST_MODEL`] a segment is encoded on a second thread while the next one is extracted
+//! and upscaled; its upscaled frames wait in `frames_enc/`. Only one encode runs at a time.
+//!
 //! One deliberate difference from the scripts: a segment is encoded into `seg_part/` and renamed
 //! into `segments/` only after its frame count checks out, so an encode killed halfway can never be
 //! mistaken for a finished segment on resume.
@@ -15,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 use anyhow::{Context, anyhow, bail};
 
@@ -68,6 +72,55 @@ enum LoopEnd {
     Finished,
     /// A segment produced no frames: the scripts stop the loop and go on to validation.
     NoFrames,
+}
+
+/// A segment's encode running beside the next segment's upscale.
+type Encoding<'scope> = Option<thread::ScopedJoinHandle<'scope, anyhow::Result<()>>>;
+
+/// Wait for the encode in flight, if there is one.
+fn finish(encoding: &mut Encoding) -> anyhow::Result<()> {
+    match encoding.take() {
+        Some(running) => running
+            .join()
+            .map_err(|_| anyhow!("the segment encode thread panicked"))?,
+        None => Ok(()),
+    }
+}
+
+/// A job that already has segments keeps their length, so that resuming it does not turn a model's
+/// fixed length into a changed setting.
+pub fn keep_segment_length(spec: &mut JobSpec) {
+    if plan::fixed_segment_secs(&spec.model).is_none() {
+        return;
+    }
+    let l = spec.layout();
+    let has_segments = !segment_files(&l.segments_dir).is_empty();
+    let old = fs::read_to_string(&l.config_file).ok().and_then(|config| {
+        config
+            .lines()
+            .find_map(|line| line.strip_prefix("SEG_SECONDS=")?.parse::<u32>().ok())
+    });
+    if let Some(secs) = old.filter(|s| has_segments && *s > 0) {
+        spec.segment_secs = secs;
+    }
+}
+
+fn segment_files(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name().is_some_and(|n| {
+                        let n = n.to_string_lossy();
+                        n.starts_with("seg_") && n.ends_with(".mp4")
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
 }
 
 /// Values probed once and shared by the loop.
@@ -200,8 +253,9 @@ impl<'a> Engine<'a> {
         for d in [&l.segments_dir, &l.frames_dir, &l.upscaled_dir] {
             fs::create_dir_all(d)?;
         }
-        // A partial encode from an earlier run that was killed.
+        // A partial encode from an earlier run that was killed, and the frames it was reading.
         let _ = fs::remove_dir_all(&l.part_dir);
+        let _ = fs::remove_dir_all(l.work_dir.join("frames_enc"));
 
         let ctx = self.probe_input()?;
         self.check_fingerprint(&ctx)?;
@@ -379,125 +433,134 @@ impl<'a> Engine<'a> {
 
     /// The per-segment loop; `repair` is the second pass after a failed validation.
     fn process_segments(&self, ctx: &Ctx, repair: bool) -> anyhow::Result<LoopEnd> {
-        let l = &self.layout;
-        for i in 0..ctx.count {
-            if self.cancelled() {
-                return Err(Cancelled.into());
-            }
-            let (start, len) = plan::segment_bounds(i, self.spec.segment_secs, ctx.total);
-            let seg_out = l.segment_path(i);
-            let tag = format!("[seg {i:03}]");
-
-            if fs::metadata(&seg_out).is_ok_and(|m| m.len() > 0) {
-                if !repair {
-                    println!("{tag} exists - skipping ({})", seg_out.display());
+        thread::scope(|scope| {
+            let l = &self.layout;
+            let overlap = self.spec.model == plan::FAST_MODEL;
+            let mut encoding: Encoding = None;
+            for i in 0..ctx.count {
+                if self.cancelled() {
+                    return Err(Cancelled.into());
                 }
-                continue;
-            }
-            if repair {
-                println!("{tag} REPAIR: start={start}s len={len}s");
-            } else {
-                println!("{tag} start={start}s len={len}s");
-            }
+                let (start, len) = plan::segment_bounds(i, self.spec.segment_secs, ctx.total);
+                let seg_out = l.segment_path(i);
+                let tag = format!("[seg {i:03}]");
 
-            for d in [&l.frames_dir, &l.upscaled_dir] {
-                let _ = fs::remove_dir_all(d);
-                fs::create_dir_all(d)?;
-            }
+                if fs::metadata(&seg_out).is_ok_and(|m| m.len() > 0) {
+                    if !repair {
+                        println!("{tag} exists - skipping ({})", seg_out.display());
+                    }
+                    continue;
+                }
+                if repair {
+                    println!("{tag} REPAIR: start={start}s len={len}s");
+                } else {
+                    println!("{tag} start={start}s len={len}s");
+                }
 
-            if self.spec.variant == Variant::Bw {
-                println!(
-                    "  -> Extracting grayscale frames (stored as RGB JPG for compatibility)..."
+                for d in [&l.frames_dir, &l.upscaled_dir] {
+                    let _ = fs::remove_dir_all(d);
+                    fs::create_dir_all(d)?;
+                }
+
+                if self.spec.variant == Variant::Bw {
+                    println!(
+                        "  -> Extracting grayscale frames (stored as RGB JPG for compatibility)..."
+                    );
+                } else {
+                    println!("  -> Extracting frames (video only)...");
+                }
+                let window =
+                    plan::segment_window(i, self.spec.segment_secs, ctx.origin, ctx.start_time);
+                self.ffmpeg(&plan::extract_args(self.spec, l, &window, &ctx.filter))?;
+
+                if Self::count_frames(&l.frames_dir) == 0 {
+                    eprintln!("  -> No frames extracted for this segment; stopping.");
+                    finish(&mut encoding)?;
+                    return Ok(LoopEnd::NoFrames);
+                }
+
+                println!("  -> Real-ESRGAN upscaling...");
+                self.run_tool(
+                    "the upscaler",
+                    &self.bins.upscaler,
+                    &plan::upscale_args(self.spec, l),
+                )?;
+
+                let (given, made) = (
+                    Self::count_frames(&l.frames_dir),
+                    Self::count_frames(&l.upscaled_dir),
                 );
-            } else {
-                println!("  -> Extracting frames (video only)...");
+                if given != made {
+                    bail!(
+                        "Real-ESRGAN produced {made} frame(s), expected {given}.\n       Input : {}\n       Output: {}",
+                        l.frames_dir.display(),
+                        l.upscaled_dir.display()
+                    );
+                }
+
+                if overlap {
+                    finish(&mut encoding)?;
+                    let staged = l.work_dir.join("frames_enc");
+                    let _ = fs::remove_dir_all(&staged);
+                    fs::rename(&l.upscaled_dir, &staged)?;
+                    let _ = fs::remove_dir_all(&l.frames_dir);
+                    encoding = Some(scope.spawn(move || self.encode_segment(ctx, i, &staged)));
+                } else {
+                    self.encode_segment(ctx, i, &l.upscaled_dir)?;
+                    let _ = fs::remove_dir_all(&l.frames_dir);
+                }
+                println!();
             }
-            let window =
-                plan::segment_window(i, self.spec.segment_secs, ctx.origin, ctx.start_time);
-            self.ffmpeg(&plan::extract_args(self.spec, l, &window, &ctx.filter))?;
-
-            if Self::count_frames(&l.frames_dir) == 0 {
-                eprintln!("  -> No frames extracted for this segment; stopping.");
-                return Ok(LoopEnd::NoFrames);
-            }
-
-            println!("  -> Real-ESRGAN upscaling...");
-            self.run_tool(
-                "the upscaler",
-                &self.bins.upscaler,
-                &plan::upscale_args(self.spec, l),
-            )?;
-
-            let (given, made) = (
-                Self::count_frames(&l.frames_dir),
-                Self::count_frames(&l.upscaled_dir),
-            );
-            if given != made {
-                bail!(
-                    "Real-ESRGAN produced {made} frame(s), expected {given}.\n       Input : {}\n       Output: {}",
-                    l.frames_dir.display(),
-                    l.upscaled_dir.display()
-                );
-            }
-
-            println!(
-                "  -> Rebuilding segment video at {}x{} (DAR-correct)...",
-                ctx.size.0, ctx.size.1
-            );
-            fs::create_dir_all(&l.part_dir)?;
-            let part = l.part_path(i);
-            let _ = fs::remove_file(&part);
-            self.ffmpeg(&plan::rebuild_args(self.spec, l, &ctx.fps, ctx.size, &part))?;
-
-            let expected = Self::count_frames(&l.upscaled_dir);
-            let actual: usize = self
-                .probe(&plan::count_packets_args(&part))
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            if expected != actual {
-                bail!(
-                    "rebuilt segment has {actual} frame(s), expected {expected}.\n       Frames: {}\n       Output: {}",
-                    l.upscaled_dir.display(),
-                    part.display()
-                );
-            }
-            // Only a verified segment becomes a checkpoint.
-            fs::rename(&part, &seg_out)
-                .with_context(|| format!("could not move {} into place", part.display()))?;
-            // Remove the staging directory again (only succeeds when it is empty).
-            let _ = fs::remove_dir(&l.part_dir);
-
-            for d in [&l.frames_dir, &l.upscaled_dir] {
-                let _ = fs::remove_dir_all(d);
-            }
-            println!();
-        }
-        Ok(LoopEnd::Finished)
+            finish(&mut encoding)?;
+            Ok(LoopEnd::Finished)
+        })
     }
 
-    fn segment_files(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = fs::read_dir(&self.layout.segments_dir)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name().is_some_and(|n| {
-                            let n = n.to_string_lossy();
-                            n.starts_with("seg_") && n.ends_with(".mp4")
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort();
-        v
+    /// Encode segment `i` from the upscaled frames in `frames`, check it, make it a checkpoint
+    /// and remove the frames.
+    fn encode_segment(&self, ctx: &Ctx, i: u64, frames: &Path) -> anyhow::Result<()> {
+        let layout = Layout {
+            upscaled_dir: frames.to_path_buf(),
+            ..self.layout.clone()
+        };
+        let l = &layout;
+        let seg_out = l.segment_path(i);
+        println!(
+            "  -> Rebuilding segment video at {}x{} (DAR-correct)...",
+            ctx.size.0, ctx.size.1
+        );
+        fs::create_dir_all(&l.part_dir)?;
+        let part = l.part_path(i);
+        let _ = fs::remove_file(&part);
+        self.ffmpeg(&plan::rebuild_args(self.spec, l, &ctx.fps, ctx.size, &part))?;
+
+        let expected = Self::count_frames(&l.upscaled_dir);
+        let actual: usize = self
+            .probe(&plan::count_packets_args(&part))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        if expected != actual {
+            bail!(
+                "rebuilt segment has {actual} frame(s), expected {expected}.\n       Frames: {}\n       Output: {}",
+                l.upscaled_dir.display(),
+                part.display()
+            );
+        }
+        // Only a verified segment becomes a checkpoint.
+        fs::rename(&part, &seg_out)
+            .with_context(|| format!("could not move {} into place", part.display()))?;
+        // Remove the staging directory again (only succeeds when it is empty).
+        let _ = fs::remove_dir(&l.part_dir);
+
+        let _ = fs::remove_dir_all(frames);
+        Ok(())
     }
 
     /// Check every segment is readable and not suspiciously short (except the last), and that the
     /// summed duration is within the variant's drift tolerance of the source.
     fn validate(&self, ctx: &Ctx) -> Validation {
         println!(">>> Validating segments...");
-        let files = self.segment_files();
+        let files = segment_files(&self.layout.segments_dir);
         if files.is_empty() {
             eprintln!(
                 "Error: no segment files found in {}.",
@@ -656,6 +719,118 @@ mod tests {
 
     fn kit(name: &str) -> Kit {
         Kit::new(name, Variant::Standard, &StubCfg::default())
+    }
+
+    fn overlap_kit(name: &str) -> Arc<Kit> {
+        let mut kit = kit(name);
+        kit.spec.model = plan::FAST_MODEL.into();
+        Arc::new(kit)
+    }
+
+    fn start(
+        kit: &Arc<Kit>,
+        cancel: &Arc<AtomicBool>,
+    ) -> thread::JoinHandle<anyhow::Result<Outcome>> {
+        let (k, c) = (Arc::clone(kit), Arc::clone(cancel));
+        thread::spawn(move || Engine::new(&k.spec, k.bins.clone(), &c).quiet().run())
+    }
+
+    /// Wait up to 10 s for the upscaler to have been called `n` times.
+    fn upscaler_reaches(kit: &Kit, n: usize) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while kit.calls_of("upscaler").len() < n && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        kit.calls_of("upscaler").len() >= n
+    }
+
+    #[test]
+    fn the_fast_model_upscales_the_next_segment_while_one_is_encoded() {
+        let kit = overlap_kit("up-overlap");
+        fs::write(kit.state.join("hold_encode"), b"").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker = start(&kit, &cancel);
+
+        let overlapped = upscaler_reaches(&kit, 2);
+        let l = kit.spec.layout();
+        let none_finished = names(&l.segments_dir).is_empty();
+        // Only one encode is in flight: the third segment waits for the first.
+        thread::sleep(Duration::from_millis(300));
+        let waiting = kit.calls_of("upscaler").len();
+        fs::remove_file(kit.state.join("hold_encode")).unwrap();
+
+        assert_eq!(worker.join().unwrap().unwrap(), Outcome::Done);
+        assert!(overlapped, "the second upscale waited for the first encode");
+        assert!(none_finished);
+        assert_eq!(waiting, 2);
+        assert_eq!(
+            names(&l.segments_dir),
+            ["seg_000.mp4", "seg_001.mp4", "seg_002.mp4"]
+        );
+        assert!(!l.frames_dir.exists() && !l.upscaled_dir.exists() && !l.part_dir.exists());
+        assert!(!l.work_dir.join("frames_enc").exists());
+    }
+
+    #[test]
+    fn other_models_encode_a_segment_before_upscaling_the_next() {
+        let kit = Arc::new(kit("up-sequential"));
+        fs::write(kit.state.join("hold_encode"), b"").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker = start(&kit, &cancel);
+
+        assert!(upscaler_reaches(&kit, 1));
+        thread::sleep(Duration::from_millis(500));
+        let calls = kit.calls_of("upscaler").len();
+        fs::remove_file(kit.state.join("hold_encode")).unwrap();
+        assert_eq!(worker.join().unwrap().unwrap(), Outcome::Done);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_failed_background_encode_fails_the_job() {
+        let kit = overlap_kit("up-overlap-fail");
+        fs::write(kit.state.join("fail_encode"), b"").unwrap();
+        let err = run(&kit).unwrap_err().to_string();
+        assert!(err.contains("ffmpeg failed"), "{err}");
+        assert!(names(&kit.spec.layout().segments_dir).is_empty());
+        assert!(!kit.spec.output.exists());
+    }
+
+    #[test]
+    fn cancelling_with_an_encode_in_flight_leaves_no_partial_segment() {
+        let kit = overlap_kit("up-overlap-cancel");
+        fs::write(kit.state.join("hold_encode"), b"").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker = start(&kit, &cancel);
+
+        let overlapped = upscaler_reaches(&kit, 2);
+        cancel.store(true, Ordering::SeqCst); // what the group SIGINT does
+        fs::remove_file(kit.state.join("hold_encode")).unwrap();
+
+        assert_eq!(worker.join().unwrap().unwrap(), Outcome::Cancelled);
+        assert!(overlapped);
+        let l = kit.spec.layout();
+        assert!(names(&l.segments_dir).is_empty());
+        assert!(!l.part_dir.exists());
+        assert!(!kit.spec.output.exists());
+    }
+
+    #[test]
+    fn a_resumed_job_keeps_its_own_segment_length() {
+        let mut kit = kit("up-keep-length");
+        kit.spec.model = plan::FAST_MODEL.into();
+        kit.spec.segment_secs = 30;
+        run(&kit).unwrap();
+        kit.spec.segment_secs = 60;
+        keep_segment_length(&mut kit.spec);
+        assert_eq!(kit.spec.segment_secs, 30);
+
+        for i in 0..3 {
+            fs::remove_file(kit.spec.layout().segment_path(i)).unwrap();
+        }
+        kit.spec.segment_secs = 60;
+        keep_segment_length(&mut kit.spec);
+        assert_eq!(kit.spec.segment_secs, 60, "nothing left to keep");
     }
 
     #[test]

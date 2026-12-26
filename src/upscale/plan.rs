@@ -160,6 +160,15 @@ impl JobSpec {
     }
 }
 
+/// The model fast enough that loading it and encoding cost as much as upscaling. It gets longer
+/// segments, and each segment is encoded while the next one is upscaled.
+pub const FAST_MODEL: &str = "realesr-animevideov3-x4";
+
+/// The segment length a model insists on; `None` leaves the user's setting.
+pub fn fixed_segment_secs(model: &str) -> Option<u32> {
+    (model == FAST_MODEL).then_some(60)
+}
+
 /// Where a job keeps its files. The layout is the scripts' (the GUI counts `segments/seg_*.mp4`
 /// and the two frame directories), plus `seg_part/` where a segment is encoded before it is
 /// renamed into `segments/`, so a killed encode can never be mistaken for a finished segment.

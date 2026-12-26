@@ -289,12 +289,13 @@ impl UpscaleSettings {
         work_root: &std::path::Path,
     ) -> crate::upscale::plan::JobSpec {
         let mut spec = crate::upscale::plan::JobSpec::defaults(variant, input, output, work_root);
-        spec.segment_secs = self.segment_secs;
         spec.crf = self.crf;
         spec.backend = self.backend.clone();
         if let Some(m) = self.selected_model() {
             spec.model = m.into();
         }
+        spec.segment_secs =
+            crate::upscale::plan::fixed_segment_secs(&spec.model).unwrap_or(self.segment_secs);
         // The scripts only get MODELS_DIR for Vulkan and otherwise use their own default, which
         // `JobSpec::defaults` already holds; keeping that makes the resume fingerprint match.
         if self.backend == Backend::Vulkan {
@@ -382,6 +383,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_the_fast_model_overrides_the_segment_length() {
+        use crate::upscale::plan::{FAST_MODEL, Variant};
+        let spec_for = |model: &str| {
+            let mut s = UpscaleSettings {
+                backend: Backend::Rocm,
+                segment_secs: 20,
+                ..Default::default()
+            };
+            s.model_idx = s
+                .effective_model_list()
+                .iter()
+                .position(|m| *m == model)
+                .unwrap();
+            let p = std::path::Path::new("/x");
+            s.to_job_spec(Variant::Anime, p, p, p).segment_secs
+        };
+        assert_eq!(spec_for(FAST_MODEL), 60);
+        assert_eq!(spec_for("realesrgan-x4plus"), 20);
     }
 
     #[test]
