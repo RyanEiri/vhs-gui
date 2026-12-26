@@ -61,11 +61,16 @@ if tool == "ffmpeg":
         open(os.path.join(state, "cur_len"), "w").write(cur)
     elif "-framerate" in args:
         src = os.path.dirname(args[args.index("-i") + 1])
+        while os.path.exists(os.path.join(state, "hold_encode")):
+            time.sleep(0.05)
+        if os.path.exists(os.path.join(state, "fail_encode")):
+            sys.exit(1)
         n = len(glob.glob(os.path.join(src, "*.jpg"))) - cfg.get("rebuild_short_by", 0)
         b = os.path.basename(out)
         dur = once("dur_override_once", b)
         if dur is None:
-            dur = float(open(os.path.join(state, "cur_len")).read())
+            own = os.path.join(src, "len")
+            dur = float(open(own if os.path.exists(own) else os.path.join(state, "cur_len")).read())
         open(out, "wb").write(b"mp4")
         json.dump({"frames": n, "dur": dur}, open(info_path(b), "w"))
     elif "concat" in args:
@@ -79,7 +84,9 @@ if tool == "upscaler":
     while os.path.exists(os.path.join(state, "hold")):
         time.sleep(0.05)
     os.makedirs(o, exist_ok=True)
-    names = sorted(os.listdir(i))
+    with open(os.path.join(o, "len"), "w") as f:
+        f.write(open(os.path.join(state, "cur_len")).read())
+    names = sorted(n for n in os.listdir(i) if n.endswith(".jpg"))
     for nm in names[: len(names) - cfg.get("upscaler_short_by", 0)]:
         open(os.path.join(o, nm), "wb").write(b"up")
     sys.exit(0)

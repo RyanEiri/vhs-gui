@@ -381,7 +381,13 @@ impl UpscalePanel {
 
                 // --- Segment length ---
                 ui.label("Segment (s)");
-                if ui
+                let fixed = self
+                    .settings
+                    .selected_model()
+                    .and_then(crate::upscale::plan::fixed_segment_secs);
+                if let Some(secs) = fixed {
+                    ui.label(format!("{secs}s (set by this model)"));
+                } else if ui
                     .add(
                         egui::Slider::new(&mut self.settings.segment_secs, 10..=120)
                             .clamping(egui::SliderClamping::Always)
@@ -1104,6 +1110,7 @@ impl UpscalePanel {
             self.settings
                 .to_job_spec(variant, &input, &output, &cfg.upscale_work_root());
         spec.crop = crop;
+        crate::upscale::engine::keep_segment_length(&mut spec);
         if let Some((changed, segments)) = Self::conflicting_work(&input, cfg, &spec) {
             *status = "Settings changed since this file was last upscaled".into();
             self.inline = Inline::Discard(Box::new(DiscardAsk {
@@ -1121,7 +1128,7 @@ impl UpscalePanel {
         }
         match crate::upscale::start_worker(&spec, label, &cfg.log_dir()) {
             Ok(job) => {
-                let job = job.with_upscale_tracking(seg_dir, output, seg_secs);
+                let job = job.with_upscale_tracking(seg_dir, output, spec.segment_secs);
                 *status = format!("Started: {}", job.label);
                 if let Some(c) = crop {
                     *status = format!("{status} (cropped to {}x{})", c.w, c.h);
