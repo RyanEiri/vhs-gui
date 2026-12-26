@@ -229,7 +229,19 @@ the `models-v1` release of vhs-cli:
 
 *(not tested: the layout inside each archive.)* Each model also needs a `MODEL_MAP` entry in
 `driver.py` for the ROCm backend; the shipped map covers `realesrgan-x4plus`,
-`realesrgan-x4plus-anime`, `realesrgan-x2plus`, `2x_VHS-Film`, `ToonVHS-1x` and `VHS-Sharpen-1x`.
+`realesrgan-x4plus-anime`, `realesrgan-x2plus`, `2x_VHS-Film`, `ToonVHS-1x`, `VHS-Sharpen-1x`
+and the three below.
+
+### Models fetched from their authors (ROCm)
+
+These are not in the vhs-cli archives. Download the `.pth`, check its SHA-256, convert it with
+`convert_model.py` (section 4) and copy the `.safetensors` file to `~/opt/realesrgan-rocm/models/`.
+
+| Model | Good for | Licence | Download | SHA-256 of the `.pth` |
+|---|---|---|---|---|
+| `2x_LiveActionV1` | live-action film, 2x | CC BY-NC-SA 4.0 (non-commercial) | [2xLiveActionV1_SPAN_490000.pth](https://raw.githubusercontent.com/jcj83429/upscaling/f73a3a02874360ec6ced18f8bdd8e43b5d7bba57/2xLiveActionV1_SPAN/2xLiveActionV1_SPAN_490000.pth), by jcj83429 | `8b166c75831ea7f694d9058ee9c8df8148af8cc1d2b57e69e6581b15cab572f7` |
+| `realesr-general-x4v3` | live-action, faster than `x4plus` | BSD 3-Clause | [realesr-general-x4v3.pth](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth) | `8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292` |
+| `realesr-animevideov3-x4` | animation, faster than `x4plus-anime` | BSD 3-Clause | [realesr-animevideov3.pth](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth) | `b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d` (no hash is published; this is of the file as downloaded) |
 
 ## Checking it all
 

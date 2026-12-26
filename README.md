@@ -155,7 +155,9 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
   SIGINT). A stopped job is reported as stopped, not failed, and keeps its finished segments so it can
   resume; changing the upscale settings before resuming asks whether to discard them. A side-by-side "Original vs Upscaled" preview updates every 4 seconds
   while a job runs. Final Scale is kept compatible with the model's internal
-  scale (a 1x model such as VHS-Sharpen-1x forces 1x). A running job outlives the GUI: a new instance reattaches to
+  scale (a 1x model such as VHS-Sharpen-1x forces 1x). The ROCm model list includes `2x_LiveActionV1`
+  (non-commercial licence), `realesr-general-x4v3` and `realesr-animevideov3-x4`; see
+  [docs/INSTALL.md](docs/INSTALL.md#5-model-weights) for sources and licences. A running job outlives the GUI: a new instance reattaches to
   it (identity-checked via the job's process-group lock) instead of starting a
   second one.
 - **Rename** — Viewer files get a title-suggestion field pre-filled from the

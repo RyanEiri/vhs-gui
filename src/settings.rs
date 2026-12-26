@@ -102,6 +102,9 @@ pub const ROCM_MODELS: &[&str] = &[
     "2x_VHS-Film",
     "ToonVHS-1x",
     "VHS-Sharpen-1x",
+    "2x_LiveActionV1",
+    "realesr-general-x4v3",
+    "realesr-animevideov3-x4",
 ];
 
 /// Preset models directories: (display label, path with ~ expanded).
@@ -401,6 +404,34 @@ mod tests {
         s.internal_scale = 4;
         s.sync_scale_to_model();
         assert_eq!(s.internal_scale, 1);
+    }
+
+    /// The model names `driver.py` maps to a checkpoint.
+    fn driver_models() -> Vec<&'static str> {
+        include_str!("../tools/realesrgan-rocm/driver.py")
+            .lines()
+            .skip_while(|l| !l.starts_with("MODEL_MAP"))
+            .skip(1)
+            .take_while(|l| !l.starts_with('}'))
+            .filter_map(|l| l.split('"').nth(1))
+            .collect()
+    }
+
+    #[test]
+    fn rocm_models_match_the_driver() {
+        assert_eq!(ROCM_MODELS, driver_models());
+    }
+
+    #[test]
+    fn adopted_models_are_offered_with_their_native_scale() {
+        for (name, scale) in [
+            ("2x_LiveActionV1", 2),
+            ("realesr-general-x4v3", 4),
+            ("realesr-animevideov3-x4", 4),
+        ] {
+            assert!(ROCM_MODELS.contains(&name), "{name}");
+            assert_eq!(infer_scale(name), Some(scale), "{name}");
+        }
     }
 
     #[test]
