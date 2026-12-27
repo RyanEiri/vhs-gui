@@ -108,9 +108,9 @@ crop is refused like any other changed setting. The output size comes from the c
 the source's pixel shape (`plan::output_size` with a crop: 720x276 from a 4:3 720x480 frame at 2x is
 1280x552). The script engine has no crop, so the GUI refuses a cropped job on it.
 
-### The fast model
-`realesr-animevideov3-x4` (`plan::FAST_MODEL`) upscales quickly enough that loading it and encoding the
-segment cost about as much as upscaling, so it differs in two ways:
+### Fast models
+`realesr-animevideov3-x4` and `2x_LiveActionV1` (`plan::is_fast`) upscale quickly enough that loading it and encoding the
+segment cost about as much as upscaling, so they differ in two ways:
 - Segments are always 60 s (`plan::fixed_segment_secs`; the slider is replaced by a note), which pays
   the model load half as often. A work directory that already has segments keeps its own length
   (`engine::keep_segment_length`), so an older 30 s job resumes.

@@ -144,7 +144,7 @@ sudo install -m 0755 target/release/vhs-gui /usr/local/bin/vhs-gui
 - **Upscale engine** — a built-in engine, run as a detached worker so a job still outlives the GUI,
   behind every Upscale button (plain, Anime, B&W). It resumes from checkpoints, and a stop or cancel
   never leaves a partial segment behind. On a test clip it produced output bit-identical to the old
-  script's. With `realesr-animevideov3-x4` it uses 60 s segments and encodes each one while the next
+  script's. With `realesr-animevideov3-x4` or `2x_LiveActionV1` it uses 60 s segments and encodes each one while the next
   is upscaled; stopping after a segment then discards the work started on the next.
 - **Pipeline actions** — per-section buttons launch Denoise, QTGMC, IVTC, VDecimate,
   Viewer Encode, and all upscale variants as background jobs. Only one job runs at a
