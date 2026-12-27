@@ -112,6 +112,12 @@ finishes it. Last updated 2026-12-04.
       tapes it is better than None. Not the Film default yet: it needs more tapes. It only hides the pan
       shimmer (below) by lowering dark contrast. A per-range shadow lift (typed start and end times, PR #41)
       recovered a dark shot's detail but popped at the range start and was dropped as not reusable.
+- [x] **New models and faster upscaling, 0.7.0** (2026-12-26, PRs #44-#47 and the B&W fix). ROCm models
+      `2x_LiveActionV1`, `realesr-general-x4v3` and `realesr-animevideov3-x4`, with a sandboxed converter
+      for `.pth` checkpoints. The driver reads and writes frames on their own threads (720 frames: 85 s to
+      25 s, identical output). `realesr-animevideov3-x4` gets 60 s segments and overlapped encoding (about
+      24% less time on a 3 min clip). The B&W variant drops colour again after the model. Blind tests:
+      `ToonVHS-1x` stays for cartoon cleanup; `2x_LiveActionV1` was picked most on a B&W film.
 
 ## Open
 
