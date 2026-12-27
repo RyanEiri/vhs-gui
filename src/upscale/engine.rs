@@ -1263,7 +1263,8 @@ mod golden {
     /// segment's frames by timestamp (`-copyts`, a `select` window and `-fps_mode passthrough`
     /// instead of `-ss`/`-t`, which repeated a frame at every boundary on some sources) after two
     /// extra probes for the timeline. For the extraction call only the input, the filters after the
-    /// `select`, the JPEG quality and the output directory are compared.
+    /// `select`, the JPEG quality and the output directory are compared. The B&W rebuild also strips
+    /// colour again (`hue=s=0`), which the script does not.
     fn normalize(calls: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
         let value_after = |a: &[String], flag: &str| {
             a.iter()
@@ -1287,7 +1288,10 @@ mod golden {
                 };
                 let a: Vec<String> = a
                     .into_iter()
-                    .map(|x| x.replace("/seg_part/", "/segments/"))
+                    .map(|x| {
+                        x.replace("/seg_part/", "/segments/")
+                            .replace("setsar=1,hue=s=0,", "setsar=1,")
+                    })
                     .collect();
                 if t == "ffmpeg" && a.last().is_some_and(|l| l.ends_with("frame_%08d.jpg")) {
                     let vf = value_after(&a, "-vf");

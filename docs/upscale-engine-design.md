@@ -38,7 +38,7 @@ The GUI passes `CRUSH`, `BRIGHTNESS`, `UPSCALE_BACKEND`, `INTERNAL_SCALE`, `FINA
 | default model | `realesrgan-x4plus` | `realesrgan-x4plus-anime` | `realesrgan-x4plus` |
 | pre-filter | `hqdn3d` + optional crush/brightness | same | same, with `hue=s=0` in every preset; env var is `BW_FILTER` not `PRE_VF` |
 | frame extraction `-vf` | `PRE_VF` | `PRE_VF` | `BW_FILTER,format=rgb24` |
-| rebuild `-vf` | `scale,setsar=1` | same | `scale,setsar=1,format=yuv420p` |
+| rebuild `-vf` | `scale,setsar=1` | same | `scale,setsar=1,format=yuv420p` (the engine adds `hue=s=0`, as some models colour grey frames) |
 | drift tolerance | 2% | **8%** | 2% |
 | `SCRIPT=` in the fingerprint | `vhs_upscale.sh` | `vhs_upscale_anime.sh` | `vhs_upscale_bw.sh` |
 | optional `DECOMB` (per-segment IVTC + QTGMC) | no | yes | no |

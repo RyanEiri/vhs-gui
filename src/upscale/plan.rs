@@ -492,8 +492,9 @@ pub fn rebuild_args(
 ) -> Vec<OsString> {
     let mut a = args(&["-y", "-framerate", fps, "-i"]);
     a.push(layout.upscaled_dir.join("frame_%08d.jpg").into());
+    // A model can add colour to grey frames, so B&W drops it again after the upscale.
     let tail = if spec.variant == Variant::Bw {
-        ",format=yuv420p"
+        ",hue=s=0,format=yuv420p"
     } else {
         ""
     };
@@ -1008,7 +1009,7 @@ mod tests {
                 (640, 480),
                 Path::new("/p/s.mp4")
             ))
-            .contains("scale=640:480:flags=lanczos,setsar=1,format=yuv420p -an")
+            .contains("scale=640:480:flags=lanczos,setsar=1,hue=s=0,format=yuv420p -an")
         );
     }
 
