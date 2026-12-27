@@ -1,4 +1,4 @@
-.TH VHS\-GUI 1 "December 2026" "vhs-gui 0.6.0" "User Commands"
+.TH VHS\-GUI 1 "December 2026" "vhs-gui 0.7.0" "User Commands"
 .SH NAME
 vhs\-gui \- capture, clean up, upscale and encode VHS tapes
 .SH SYNOPSIS
@@ -34,6 +34,9 @@ Progress of the running upscale with before and after frames, and the upscale se
 Pause, Stop after Segment and Cancel are in the status bar and in this view.
 .SS Upscale jobs
 An upscale is cut into segments, and each finished segment is kept in a work directory.
+The model
+.B realesr\-animevideov3\-x4
+always uses 60 second segments and encodes each one while the next is upscaled.
 Stopping a job, by Cancel or Stop after Segment, leaves those segments so the job can resume.
 The work directory is deleted only after the output file exists.
 If the settings have changed since the segments were made, vhs\-gui asks whether to discard them,
