@@ -386,8 +386,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_fast_model_overrides_the_segment_length() {
-        use crate::upscale::plan::{FAST_MODEL, Variant};
+    fn only_the_fast_models_override_the_segment_length() {
+        use crate::upscale::plan::Variant;
         let spec_for = |model: &str| {
             let mut s = UpscaleSettings {
                 backend: Backend::Rocm,
@@ -402,7 +402,8 @@ mod tests {
             let p = std::path::Path::new("/x");
             s.to_job_spec(Variant::Anime, p, p, p).segment_secs
         };
-        assert_eq!(spec_for(FAST_MODEL), 60);
+        assert_eq!(spec_for("realesr-animevideov3-x4"), 60);
+        assert_eq!(spec_for("2x_LiveActionV1"), 60);
         assert_eq!(spec_for("realesrgan-x4plus"), 20);
     }
 

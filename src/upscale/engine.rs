@@ -6,7 +6,7 @@
 //! stubs. Child processes inherit the worker's process group and stdio, so a group signal reaches
 //! them and their output lands in the job log, as with the scripts.
 //!
-//! For [`plan::FAST_MODEL`] a segment is encoded on a second thread while the next one is extracted
+//! For a fast model ([`plan::is_fast`]) a segment is encoded on a second thread while the next one is extracted
 //! and upscaled; its upscaled frames wait in `frames_enc/`. Only one encode runs at a time.
 //!
 //! One deliberate difference from the scripts: a segment is encoded into `seg_part/` and renamed
@@ -435,7 +435,7 @@ impl<'a> Engine<'a> {
     fn process_segments(&self, ctx: &Ctx, repair: bool) -> anyhow::Result<LoopEnd> {
         thread::scope(|scope| {
             let l = &self.layout;
-            let overlap = self.spec.model == plan::FAST_MODEL;
+            let overlap = plan::is_fast(&self.spec.model);
             let mut encoding: Encoding = None;
             for i in 0..ctx.count {
                 if self.cancelled() {
@@ -723,7 +723,8 @@ mod tests {
 
     fn overlap_kit(name: &str) -> Arc<Kit> {
         let mut kit = kit(name);
-        kit.spec.model = plan::FAST_MODEL.into();
+        kit.spec.model = "2x_LiveActionV1".into();
+        kit.spec.backend = Backend::Rocm;
         Arc::new(kit)
     }
 
@@ -818,7 +819,7 @@ mod tests {
     #[test]
     fn a_resumed_job_keeps_its_own_segment_length() {
         let mut kit = kit("up-keep-length");
-        kit.spec.model = plan::FAST_MODEL.into();
+        kit.spec.model = "realesr-animevideov3-x4".into();
         kit.spec.segment_secs = 30;
         run(&kit).unwrap();
         kit.spec.segment_secs = 60;

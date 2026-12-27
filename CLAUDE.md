@@ -135,7 +135,7 @@ DISPLAY=:0 ./target/debug/vhs-gui
   setting are gone). `plan.rs` is pure: segment math, output size, filter chains, the
   `run_config.txt` fingerprint (byte for byte as the scripts write it) and every command's arguments.
   `engine.rs` runs them (`Binaries` are injected so tests use stubs); a segment is encoded into
-  `seg_part/` and renamed into `segments/` only after its frame count checks out. `plan::FAST_MODEL` gets
+  `seg_part/` and renamed into `segments/` only after its frame count checks out. The fast models (`plan::is_fast`) get
   fixed 60 s segments and encodes each one while the next is upscaled (frames wait in `frames_enc/`). `worker.rs` is
   `vhs-gui upscale-worker JOB.toml`, decided in `main()` before any GUI setup: it runs detached in its
   own process group (`upscale::start_worker`, via `/proc/self/exe`), writes `upscale.pgid`, refuses a
